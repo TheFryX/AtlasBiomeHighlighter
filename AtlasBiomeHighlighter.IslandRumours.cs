@@ -26,7 +26,6 @@ namespace AtlasBiomeHighlighter
         // cached game-facing API instead of walking tooltip UI trees.
         private readonly HashSet<long> _islandRumourSeenButtonKeys = new();
         private readonly HashSet<long> _islandRumourRegionSeenScratch = new();
-        private readonly HashSet<long> _islandRumourCompatibilityProbedKeys = new();
         private readonly List<string> _islandRumourReadScratch = new(16);
         private readonly HashSet<string> _islandRumourReadSeenScratch = new(StringComparer.Ordinal);
         private readonly List<string> _islandRumourTooltipCandidateScratch = new(3);
@@ -115,7 +114,6 @@ namespace AtlasBiomeHighlighter
             public string[] Tokens = Array.Empty<string>();
             public IslandRumourTableRow[] TableRows = Array.Empty<IslandRumourTableRow>();
             public string Signature = string.Empty;
-            public (int x, int y)? Coordinate;
             public (int x, int y)? RegionCoordinate;
             public int RegionMapCount;
             public int RegionGrandExpeditionCount;
@@ -261,7 +259,6 @@ namespace AtlasBiomeHighlighter
             _islandRumourSnapshotsByKey.Clear();
             _islandRumourSnapshots.Clear();
             _islandRumourSeenButtonKeys.Clear();
-            _islandRumourCompatibilityProbedKeys.Clear();
             _islandRumourReadScratch.Clear();
             _islandRumourTooltipCandidateScratch.Clear();
             _islandRumourLiveTooltipCandidates.Clear();
@@ -500,15 +497,12 @@ namespace AtlasBiomeHighlighter
 
                 _islandRumourSnapshotsByKey.TryGetValue(buttonKey, out var snapshot);
                 bool allowCompatibilityFallback =
-                    Settings.IslandRumourLiveTooltipScanEnabled.Value &&
-                    !_islandRumourCompatibilityProbedKeys.Contains(buttonKey);
+                    snapshot == null && Settings.IslandRumourLiveTooltipScanEnabled.Value;
                 ReadActiveIslandRumours(
                     button,
                     _islandRumourReadScratch,
                     allowCompatibilityFallback,
                     out var source);
-                if (allowCompatibilityFallback)
-                    _islandRumourCompatibilityProbedKeys.Add(buttonKey);
 
                 if (_islandRumourReadScratch.Count == 0)
                 {
@@ -852,7 +846,8 @@ namespace AtlasBiomeHighlighter
 
                 // Visibility can change after discovery but before the queued result is applied.
                 // Never publish a child-scan result from a button that has already left the screen.
-                if (!IsIslandRumourButtonEligibleForLiveTooltipScan(candidate.Button))
+                if (!IsIslandRumourButtonEligibleForLiveTooltipScan(candidate.Button) ||
+                    key != GetIslandRumourButtonKey(candidate.Button))
                     continue;
 
                 candidate.CopyRumoursTo(_islandRumourReadScratch);
@@ -1291,18 +1286,11 @@ namespace AtlasBiomeHighlighter
             if (isTooltipAuthoritative)
                 snapshot.LastVisibleTooltipReadMs = now;
 
-            // Atlas coordinates are constants for a logical island. Reading these remote members
-            // on every unchanged tooltip publication was expensive and added no new information.
-            if (!snapshot.Coordinate.HasValue &&
-                TryReadIntPair(button.Coordinate, out var coordinate))
+            if (!snapshot.RegionCoordinate.HasValue)
             {
-                snapshot.Coordinate = coordinate;
-            }
-
-            if (!snapshot.RegionCoordinate.HasValue &&
-                TryReadIntPair(button.RegionCoordinate, out var regionCoordinate))
-            {
-                snapshot.RegionCoordinate = regionCoordinate;
+                var region = button.RegionCoordinate;
+                if (region.X != 0 || region.Y != 0)
+                    snapshot.RegionCoordinate = (region.X, region.Y);
             }
 
             // Maps / GE are immutable for a region. Reuse an existing region result immediately,
@@ -1327,17 +1315,8 @@ namespace AtlasBiomeHighlighter
             if (ReferenceEquals(snapshot.Button, button))
                 return;
 
-            if (snapshot.Button == null || isTooltipAuthoritative)
-            {
-                snapshot.Button = button;
-                return;
-            }
-
-            // ExileCore may temporarily expose both the retiring and rebuilt AtlasButtonNode for
-            // the same island. Never replace a currently visible owner with an invisible stale
-            // wrapper; doing so used to make the card disappear or get rendered twice.
-            bool currentVisible = IsIslandRumourButtonVisible(snapshot.Button);
-            if (!currentVisible)
+            if (snapshot.Button == null || isTooltipAuthoritative ||
+                IsIslandRumourButtonVisible(button) || !IsIslandRumourButtonVisible(snapshot.Button))
                 snapshot.Button = button;
         }
 
@@ -1415,8 +1394,6 @@ namespace AtlasBiomeHighlighter
             destination.Clear();
             _islandRumourReadSeenScratch.Clear();
 
-            // Exact fast path confirmed from the supplied ExileCore2.dll:
-            // AtlasButtonNode.Rumors -> Dictionary<string, int>.
             var groupedRumours = button.Rumors;
             if (groupedRumours != null)
             {
@@ -1430,14 +1407,12 @@ namespace AtlasBiomeHighlighter
                 return;
             }
 
-            if (!allowCompatibilityFallback)
+            if (!allowCompatibilityFallback || !IsIslandRumourButtonVisible(button))
             {
                 source = "AtlasButtonNode.Rumors (temporarily empty)";
                 return;
             }
 
-            // Compatibility fallback is used only for a button that has never produced a snapshot.
-            // It is not repeated for already cached buttons, so it cannot create panning spikes.
             AddIslandRumoursFromRegionNodeSequence(button.RegionNodeElements, destination);
             if (destination.Count != 0)
             {
@@ -1927,16 +1902,10 @@ namespace AtlasBiomeHighlighter
 
         private static long GetIslandRumourButtonKey(AtlasButtonNode button)
         {
-            if (button.Marker != 0)
-                return button.Marker;
-
             if (button.Address != 0)
                 return button.Address;
 
-            if (TryReadIntPair(button.Coordinate, out var coordinate))
-                return ((long)coordinate.x << 32) ^ (uint)coordinate.y;
-
-            return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(button);
+            return -1L - (uint)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(button);
         }
 
         private static bool TryGetIslandRumourButtonCenter(AtlasButtonNode? button, out Vector2 center)
@@ -2003,10 +1972,6 @@ private static bool TryReadIntPair(object? value, out (int x, int y) result)
             int radius = Settings.NodeRadius.Value;
             float visibleNodeMargin = Math.Max(24f, radius + 8f);
 
-            // ExileCore can expose an old and a rebuilt AtlasButtonNode for the same island for a
-            // few frames. Rendering both cards at the same position alpha-blends the panel twice,
-            // which looks like a dark/light pulse. Reconcile candidates by logical anchor and by
-            // near-identical screen position before issuing any draw calls.
             _islandRumourRenderCandidates.Clear();
             for (int i = 0; i < _islandRumourSnapshots.Count; i++)
             {
@@ -2027,7 +1992,7 @@ private static bool TryReadIntPair(object? value, out (int x, int y) result)
                     continue;
                 }
 
-                int existingIndex = FindIslandRumourRenderCandidate(snapshot, center);
+                int existingIndex = FindIslandRumourRenderCandidate(center);
                 if (existingIndex < 0)
                 {
                     _islandRumourRenderCandidates.Add(
@@ -2050,13 +2015,16 @@ private static bool TryReadIntPair(object? value, out (int x, int y) result)
             for (int i = 0; i < _islandRumourRenderCandidates.Count; i++)
             {
                 var candidate = _islandRumourRenderCandidates[i];
-                RenderIslandRumourLabelTable(
-                    drawList,
-                    candidate.Snapshot,
-                    candidate.Center,
-                    radius,
-                    offsetY,
-                    maxLabels);
+                try
+                {
+                    RenderIslandRumourLabelTable(
+                        drawList, candidate.Snapshot, candidate.Center, radius, offsetY, maxLabels);
+                }
+                catch (Exception ex)
+                {
+                    if (_islandRumourLastError.Length == 0)
+                        _islandRumourLastError = "Rumour table " + ex.GetType().Name + ": " + ex.Message;
+                }
             }
         }
 
@@ -2073,35 +2041,20 @@ private static bool TryReadIntPair(object? value, out (int x, int y) result)
                    snapshot.RegionGrandExpeditionCount >= minimum;
         }
 
-        private int FindIslandRumourRenderCandidate(
-            IslandRumourSnapshot snapshot,
-            Vector2 center)
+        private int FindIslandRumourRenderCandidate(Vector2 center)
         {
             const float duplicateCenterDistanceSquared = 9f;
 
             for (int i = 0; i < _islandRumourRenderCandidates.Count; i++)
             {
                 var existing = _islandRumourRenderCandidates[i];
-                if (AreSameIslandRumourLogicalAnchor(snapshot, existing.Snapshot) ||
-                    Vector2.DistanceSquared(center, existing.Center) <= duplicateCenterDistanceSquared)
+                if (Vector2.DistanceSquared(center, existing.Center) <= duplicateCenterDistanceSquared)
                 {
                     return i;
                 }
             }
 
             return -1;
-        }
-
-        private static bool AreSameIslandRumourLogicalAnchor(
-            IslandRumourSnapshot first,
-            IslandRumourSnapshot second)
-        {
-            return first.Coordinate.HasValue &&
-                   second.Coordinate.HasValue &&
-                   first.RegionCoordinate.HasValue &&
-                   second.RegionCoordinate.HasValue &&
-                   first.Coordinate.Value.Equals(second.Coordinate.Value) &&
-                   first.RegionCoordinate.Value.Equals(second.RegionCoordinate.Value);
         }
 
         private static bool IsBetterIslandRumourRenderSnapshot(
@@ -2155,9 +2108,6 @@ private static bool TryReadIntPair(object? value, out (int x, int y) result)
                 desiredLeft,
                 IslandRumourViewportMargin,
                 Math.Max(IslandRumourViewportMargin, _currentRenderDisplaySize.X - panelWidth - IslandRumourViewportMargin));
-            float maximumHorizontalShift = Math.Min(84f, panelWidth * 0.22f);
-            if (Math.Abs(left - desiredLeft) > maximumHorizontalShift)
-                return;
 
             // Keep geometry on the live sub-pixel button position. Text is still pixel-snapped
             // inside DrawIslandRumourTableText, so the table follows the Atlas smoothly without
