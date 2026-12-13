@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Numerics;
-using ImGuiNET;
+using Hexa.NET.ImGui;
 
 namespace AtlasBiomeHighlighter
 {
@@ -427,7 +427,6 @@ namespace AtlasBiomeHighlighter
                     deliriumChipMax,
                     GetCachedImGuiColor(deliriumBorder),
                     3f,
-                    0,
                     1.4f);
                 drawList.AddRectFilled(
                     deliriumChipMin + new Vector2(1f, 2f),
@@ -540,7 +539,6 @@ namespace AtlasBiomeHighlighter
                     chipMax,
                     GetCachedImGuiColor(chipBorder),
                     3f,
-                    0,
                     candidate.Important ? 1.3f : 1f);
 
                 // A short solid accent bar makes the tag readable even for dark biomes
@@ -776,7 +774,6 @@ namespace AtlasBiomeHighlighter
                 center + new Vector2(2.5f, 2.5f),
                 packed,
                 0.5f,
-                0,
                 1.1f);
         }
 
@@ -1330,7 +1327,7 @@ namespace AtlasBiomeHighlighter
             return fitted;
         }
 
-        private void DrawModernLabelText(
+        private unsafe void DrawModernLabelText(
             ImDrawListPtr drawList,
             ImFontPtr font,
             float fontSize,

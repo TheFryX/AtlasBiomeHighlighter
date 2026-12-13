@@ -7,7 +7,7 @@ using System.Linq;
 using System.Numerics;
 using ExileCore2.PoEMemory;
 using ExileCore2.PoEMemory.Elements.AtlasElements;
-using ImGuiNET;
+using Hexa.NET.ImGui;
 
 namespace AtlasBiomeHighlighter
 {
@@ -2518,7 +2518,7 @@ private static bool TryReadIntPair(object? value, out (int x, int y) result)
             }
         }
 
-        private void DrawIslandRumourTableText(
+        private unsafe void DrawIslandRumourTableText(
             ImDrawListPtr drawList,
             ImFontPtr font,
             float fontSize,

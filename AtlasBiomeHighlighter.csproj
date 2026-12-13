@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>Library</OutputType>
     <UseWindowsForms>true</UseWindowsForms>
     <PlatformTarget>x64</PlatformTarget>
     <LangVersion>latest</LangVersion>
-    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -13,21 +13,24 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <exileCore2Package>$(MSBuildThisFileDirectory)..\..\</exileCore2Package>
+    <exileCore2Package>$(MSBuildThisFileDirectory)..\..\..\</exileCore2Package>
   </PropertyGroup>
 
   <ItemGroup>
     <Reference Include="ExileCore2">
-      <HintPath>$(exileCore2Package)ExileCore2.dll</HintPath>
+      <HintPath>$(exileCore2Package)\ExileCore2.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="GameOffsets2">
-      <HintPath>$(exileCore2Package)GameOffsets2.dll</HintPath>
+      <HintPath>$(exileCore2Package)\GameOffsets2.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="ImGui.NET" Version="1.90.0.1" />
+    <Reference Include="Hexa.NET.ImGui">
+      <HintPath>$(exileCore2Package)\Hexa.NET.ImGui.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 </Project>

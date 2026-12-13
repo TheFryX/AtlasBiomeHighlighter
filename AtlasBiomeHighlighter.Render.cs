@@ -6,7 +6,7 @@ using System.Linq;
 using System.Numerics;
 using ExileCore2;
 using ExileCore2.PoEMemory.Elements.AtlasElements;
-using ImGuiNET;
+using Hexa.NET.ImGui;
 
 namespace AtlasBiomeHighlighter
 {
@@ -1528,30 +1528,30 @@ namespace AtlasBiomeHighlighter
 
         private void DrawNavigatorStepsFilterControls(string idSuffix)
         {
-            ImGuiNET.ImGui.Text("Steps:");
-            ImGuiNET.ImGui.SameLine();
-            ImGuiNET.ImGui.TextDisabled("min");
-            ImGuiNET.ImGui.SameLine();
-            ImGuiNET.ImGui.SetNextItemWidth(48);
-            if (ImGuiNET.ImGui.InputInt($"##steps_min_{idSuffix}", ref _navigatorMinSteps, 0, 0))
+            ImGui.Text("Steps:");
+            ImGui.SameLine();
+            ImGui.TextDisabled("min");
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(48);
+            if (ImGui.InputInt($"##steps_min_{idSuffix}", ref _navigatorMinSteps, 0, 0))
                 _navigatorMinSteps = Math.Clamp(_navigatorMinSteps, 0, 999);
 
-            ImGuiNET.ImGui.SameLine();
-            ImGuiNET.ImGui.TextDisabled("max");
-            ImGuiNET.ImGui.SameLine();
-            ImGuiNET.ImGui.SetNextItemWidth(48);
-            if (ImGuiNET.ImGui.InputInt($"##steps_max_{idSuffix}", ref _navigatorMaxSteps, 0, 0))
+            ImGui.SameLine();
+            ImGui.TextDisabled("max");
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(48);
+            if (ImGui.InputInt($"##steps_max_{idSuffix}", ref _navigatorMaxSteps, 0, 0))
                 _navigatorMaxSteps = Math.Clamp(_navigatorMaxSteps, 0, 999);
 
-            ImGuiNET.ImGui.SameLine();
-            if (ImGuiNET.ImGui.SmallButton($"Clear##steps_clear_{idSuffix}"))
+            ImGui.SameLine();
+            if (ImGui.SmallButton($"Clear##steps_clear_{idSuffix}"))
             {
                 _navigatorMinSteps = 0;
                 _navigatorMaxSteps = 0;
             }
 
-            if (ImGuiNET.ImGui.IsItemHovered())
-                ImGuiNET.ImGui.SetTooltip("0 / 0 disables the Steps filter. Max = 0 means no upper limit.");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("0 / 0 disables the Steps filter. Max = 0 means no upper limit.");
         }
 
         private void RenderWaypointPanel()
@@ -1561,132 +1561,132 @@ namespace AtlasBiomeHighlighter
             if (!Settings.WaypointsEnabled.Value) return;
 
             
-            ImGuiNET.ImGui.SetNextWindowSize(new Vector2(980, 680), ImGuiNET.ImGuiCond.FirstUseEver);
-            ImGuiNET.ImGui.SetNextWindowSizeConstraints(new Vector2(680, 420), new Vector2(float.MaxValue, float.MaxValue));
+            ImGui.SetNextWindowSize(new Vector2(980, 680), ImGuiCond.FirstUseEver);
+            ImGui.SetNextWindowSizeConstraints(new Vector2(680, 420), new Vector2(float.MaxValue, float.MaxValue));
 
-            var flags = ImGuiNET.ImGuiWindowFlags.None;
-            if (!ImGuiNET.ImGui.Begin("Atlas Navigator", ref _waypointPanelOpen, flags))
+            var flags = ImGuiWindowFlags.None;
+            if (!ImGui.Begin("Atlas Navigator", ref _waypointPanelOpen, flags))
             {
-                ImGuiNET.ImGui.End();
+                ImGui.End();
                 return;
             }
 
-            ImGuiNET.ImGui.TextDisabled("Hotkeys: Insert = add waypoint, Delete = remove hovered waypoint, End = toggle this window");
+            ImGui.TextDisabled("Hotkeys: Insert = add waypoint, Delete = remove hovered waypoint, End = toggle this window");
             bool showWp = Settings.ShowWaypointsOnAtlas.Value;
-            if (ImGuiNET.ImGui.Checkbox("Show Waypoints", ref showWp))
+            if (ImGui.Checkbox("Show Waypoints", ref showWp))
                 Settings.ShowWaypointsOnAtlas.Value = showWp;
-            ImGuiNET.ImGui.SameLine();
+            ImGui.SameLine();
             bool showArr = Settings.ShowWaypointArrowsOnAtlas.Value;
-            if (ImGuiNET.ImGui.Checkbox("Show Direction Arrows", ref showArr))
+            if (ImGui.Checkbox("Show Direction Arrows", ref showArr))
                 Settings.ShowWaypointArrowsOnAtlas.Value = showArr;
 
             bool atlasJumpEnabled = Settings.WaypointJumpEnabled.Value;
-            if (ImGuiNET.ImGui.Checkbox("Enable Atlas Jump", ref atlasJumpEnabled))
+            if (ImGui.Checkbox("Enable Atlas Jump", ref atlasJumpEnabled))
                 Settings.WaypointJumpEnabled.Value = atlasJumpEnabled;
-            if (ImGuiNET.ImGui.IsItemHovered())
-                ImGuiNET.ImGui.SetTooltip("Enables Jump buttons that pan the atlas to the selected map without moving the mouse.");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Enables Jump buttons that pan the atlas to the selected map without moving the mouse.");
 
-            ImGuiNET.ImGui.SameLine();
+            ImGui.SameLine();
             bool drawShortestPath = Settings.DrawShortestPath.Value;
-            if (ImGuiNET.ImGui.Checkbox("Draw shortest path to selected waypoint", ref drawShortestPath))
+            if (ImGui.Checkbox("Draw shortest path to selected waypoint", ref drawShortestPath))
                 Settings.DrawShortestPath.Value = drawShortestPath;
-            if (ImGuiNET.ImGui.IsItemHovered())
-                ImGuiNET.ImGui.SetTooltip("Draws the calculated route from the current atlas position to the selected waypoint.");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Draws the calculated route from the current atlas position to the selected waypoint.");
 
-            ImGuiNET.ImGui.SameLine();
+            ImGui.SameLine();
             DrawColorEdit("Shortest path color##navigator", Settings.ShortestPathColor.Value, c => Settings.ShortestPathColor.Value = c, false);
 
-            ImGuiNET.ImGui.SameLine();
+            ImGui.SameLine();
             bool advancedMode = _waypointPanelAdvancedMode;
-            if (ImGuiNET.ImGui.Checkbox("Advanced", ref advancedMode))
+            if (ImGui.Checkbox("Advanced", ref advancedMode))
                 _waypointPanelAdvancedMode = advancedMode;
-            if (ImGuiNET.ImGui.IsItemHovered())
-                ImGuiNET.ImGui.SetTooltip("Shows technical coordinates for debugging. Hidden by default for a cleaner UI.");
-            ImGuiNET.ImGui.Spacing();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Shows technical coordinates for debugging. Hidden by default for a cleaner UI.");
+            ImGui.Spacing();
 
             var wps = Settings.Waypoints;
 
             
-            if (ImGuiNET.ImGui.Button("Clear All Waypoints"))
+            if (ImGui.Button("Clear All Waypoints"))
             {
                 wps.Clear();
                 _selectedWaypointCoord = null;
                 _shortestPath.Clear();
                 _shortestPaths.Clear();
             }
-            ImGuiNET.ImGui.SameLine();
-            ImGuiNET.ImGui.TextDisabled($"Count: {wps.Count}  |  Favorite auto: {CountAutoFavoriteWaypoints()}");
+            ImGui.SameLine();
+            ImGui.TextDisabled($"Count: {wps.Count}  |  Favorite auto: {CountAutoFavoriteWaypoints()}");
 
-            ImGuiNET.ImGui.Separator();
+            ImGui.Separator();
 
             
             var wpsTableFlags =
-                ImGuiNET.ImGuiTableFlags.RowBg |
-                ImGuiNET.ImGuiTableFlags.BordersInnerH |
-                ImGuiNET.ImGuiTableFlags.ScrollY |
-                ImGuiNET.ImGuiTableFlags.SizingStretchProp |
-                ImGuiNET.ImGuiTableFlags.Resizable;
+                ImGuiTableFlags.RowBg |
+                ImGuiTableFlags.BordersInnerH |
+                ImGuiTableFlags.ScrollY |
+                ImGuiTableFlags.SizingStretchProp |
+                ImGuiTableFlags.Resizable;
 
             
-            var wpsAvail = ImGuiNET.ImGui.GetContentRegionAvail();
-            var rowHeight = ImGuiNET.ImGui.GetTextLineHeightWithSpacing();
+            var wpsAvail = ImGui.GetContentRegionAvail();
+            var rowHeight = ImGui.GetTextLineHeightWithSpacing();
             var targetWaypointRows = Math.Clamp(wps.Count + 4, 8, 18);
-            var rowBasedWaypointHeight = rowHeight * targetWaypointRows + ImGuiNET.ImGui.GetFrameHeightWithSpacing();
+            var rowBasedWaypointHeight = rowHeight * targetWaypointRows + ImGui.GetFrameHeightWithSpacing();
             var weightedWaypointHeight = wpsAvail.Y * 0.45f;
             var maxWaypointHeight = Math.Max(180f, wpsAvail.Y * 0.62f);
             var wpsTableH = Math.Clamp(Math.Max(rowBasedWaypointHeight, weightedWaypointHeight), 170f, maxWaypointHeight);
 
             int waypointColumnCount = _waypointPanelAdvancedMode ? 8 : 7;
-            if (ImGuiNET.ImGui.BeginTable("##wps", waypointColumnCount, wpsTableFlags, new Vector2(0, wpsTableH)))
+            if (ImGui.BeginTable("##wps", waypointColumnCount, wpsTableFlags, new Vector2(0, wpsTableH)))
             {
                 using var waypointListProfile = ProfileScope("Render waypoint panel saved list");
-                ImGuiNET.ImGui.TableSetupColumn("Route", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 54);
-                ImGuiNET.ImGui.TableSetupColumn("Label", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 54);
-                ImGuiNET.ImGui.TableSetupColumn("Marker", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 54);
-                ImGuiNET.ImGui.TableSetupColumn("Map", ImGuiNET.ImGuiTableColumnFlags.WidthStretch);
+                ImGui.TableSetupColumn("Route", ImGuiTableColumnFlags.WidthFixed, 54);
+                ImGui.TableSetupColumn("Label", ImGuiTableColumnFlags.WidthFixed, 54);
+                ImGui.TableSetupColumn("Marker", ImGuiTableColumnFlags.WidthFixed, 54);
+                ImGui.TableSetupColumn("Map", ImGuiTableColumnFlags.WidthStretch);
                 if (_waypointPanelAdvancedMode)
-                    ImGuiNET.ImGui.TableSetupColumn("Coord", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 80);
-                ImGuiNET.ImGui.TableSetupColumn("Steps", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 58);
-                ImGuiNET.ImGui.TableSetupColumn("Jump", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 58);
-                ImGuiNET.ImGui.TableSetupColumn("Remove", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 62);
-                ImGuiNET.ImGui.TableHeadersRow();
+                    ImGui.TableSetupColumn("Coord", ImGuiTableColumnFlags.WidthFixed, 80);
+                ImGui.TableSetupColumn("Steps", ImGuiTableColumnFlags.WidthFixed, 58);
+                ImGui.TableSetupColumn("Jump", ImGuiTableColumnFlags.WidthFixed, 58);
+                ImGui.TableSetupColumn("Remove", ImGuiTableColumnFlags.WidthFixed, 62);
+                ImGui.TableHeadersRow();
 
                 for (int i = 0; i < wps.Count; i++)
                 {
                     var wp = wps[i];
-                    ImGuiNET.ImGui.PushID(i);
-                    ImGuiNET.ImGui.TableNextRow();
+                    ImGui.PushID(i);
+                    ImGui.TableNextRow();
 
                     
-                    ImGuiNET.ImGui.TableNextColumn();
+                    ImGui.TableNextColumn();
                     bool selected = wp.Selected;
-                    if (ImGuiNET.ImGui.Checkbox("##route", ref selected))
+                    if (ImGui.Checkbox("##route", ref selected))
                     {
                         wp.Selected = selected;
                         wps[i] = wp;
                         SyncSelectedWaypoint();
                     }
-                    if (ImGuiNET.ImGui.IsItemHovered())
-                        ImGuiNET.ImGui.SetTooltip("Route: include this waypoint in the shortest-path routing. Multiple waypoints can be selected.");
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Route: include this waypoint in the shortest-path routing. Multiple waypoints can be selected.");
 
                     
-                    ImGuiNET.ImGui.TableNextColumn();
+                    ImGui.TableNextColumn();
                     bool showLabel = wp.ShowLabel;
-                    if (ImGuiNET.ImGui.Checkbox("##label", ref showLabel))
+                    if (ImGui.Checkbox("##label", ref showLabel))
                     {
                         wp.ShowLabel = showLabel;
                         wps[i] = wp;
                     }
-                    if (ImGuiNET.ImGui.IsItemHovered())
-                        ImGuiNET.ImGui.SetTooltip("Label: show this map name directly on the Atlas.");
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Label: show this map name directly on the Atlas.");
 
                     
-                    ImGuiNET.ImGui.TableNextColumn();
+                    ImGui.TableNextColumn();
                     var c = System.Drawing.Color.FromArgb(wp.ColorArgb);
                     var vec = new Vector4(c.R / 255f, c.G / 255f, c.B / 255f, 1f);
                     
-                    ImGuiNET.ImGui.SetNextItemWidth(ImGuiNET.ImGui.GetFrameHeight());
-                    if (ImGuiNET.ImGui.ColorEdit4("##c", ref vec, ImGuiNET.ImGuiColorEditFlags.NoInputs | ImGuiNET.ImGuiColorEditFlags.NoLabel))
+                    ImGui.SetNextItemWidth(ImGui.GetFrameHeight());
+                    if (ImGui.ColorEdit4("##c", ref vec, ImGuiColorEditFlags.NoInputs | ImGuiColorEditFlags.NoLabel))
                     {
                         var nc = System.Drawing.Color.FromArgb((int)(vec.X * 255), (int)(vec.Y * 255), (int)(vec.Z * 255));
                         wp.ColorArgb = nc.ToArgb();
@@ -1694,10 +1694,10 @@ namespace AtlasBiomeHighlighter
                     }
 
                     
-                    ImGuiNET.ImGui.TableNextColumn();
+                    ImGui.TableNextColumn();
                     var name = wp.Name ?? string.Empty;
-                    ImGuiNET.ImGui.SetNextItemWidth(-1);
-                    if (ImGuiNET.ImGui.InputText($"##name_{i}", ref name, 64))
+                    ImGui.SetNextItemWidth(-1);
+                    if (ImGui.InputText($"##name_{i}", ref name, 64))
                     {
                         wp.Name = name;
                         wps[i] = wp;
@@ -1706,122 +1706,122 @@ namespace AtlasBiomeHighlighter
                     
                     if (_waypointPanelAdvancedMode)
                     {
-                        ImGuiNET.ImGui.TableNextColumn();
-                        ImGuiNET.ImGui.Text($"{wp.X},{wp.Y}");
+                        ImGui.TableNextColumn();
+                        ImGui.Text($"{wp.X},{wp.Y}");
                     }
 
-                    ImGuiNET.ImGui.TableNextColumn();
+                    ImGui.TableNextColumn();
                     if (TryGetAtlasRouteSteps(wp.X, wp.Y, out var waypointSteps))
-                        ImGuiNET.ImGui.TextUnformatted(waypointSteps.ToString());
+                        ImGui.TextUnformatted(waypointSteps.ToString());
                     else
-                        ImGuiNET.ImGui.TextDisabled("-");
+                        ImGui.TextDisabled("-");
 
                     
-                    ImGuiNET.ImGui.TableNextColumn();
-                    if (ImGuiNET.ImGui.SmallButton((Settings.WaypointJumpEnabled.Value ? "Jump" : "Jump off") + $"##wpjump_{i}"))
+                    ImGui.TableNextColumn();
+                    if (ImGui.SmallButton((Settings.WaypointJumpEnabled.Value ? "Jump" : "Jump off") + $"##wpjump_{i}"))
                     {
                         if (Settings.WaypointJumpEnabled.Value)
                             QueueWaypointJumpToCoord(wp.X, wp.Y);
                     }
-                    if (ImGuiNET.ImGui.IsItemHovered())
-                        ImGuiNET.ImGui.SetTooltip("Pan atlas to this waypoint without moving the mouse.");
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip("Pan atlas to this waypoint without moving the mouse.");
 
                     
-                    ImGuiNET.ImGui.TableNextColumn();
-                    if (ImGuiNET.ImGui.SmallButton("Remove"))
+                    ImGui.TableNextColumn();
+                    if (ImGui.SmallButton("Remove"))
                     {
                         bool wasSel = wp.Selected;
                         wps.RemoveAt(i);
                         i--;
                         if (wasSel) SyncSelectedWaypoint();
-                        ImGuiNET.ImGui.PopID();
+                        ImGui.PopID();
                         continue;
                     }
 
-                    ImGuiNET.ImGui.PopID();
+                    ImGui.PopID();
                 }
 
-                ImGuiNET.ImGui.EndTable();
+                ImGui.EndTable();
             }
 
 
-            ImGuiNET.ImGui.Separator();
+            ImGui.Separator();
             DrawFavoriteMapsPanel();
 
-            ImGuiNET.ImGui.Separator();
+            ImGui.Separator();
             bool showStepsColumn = Settings.DrawShortestPath.Value;
-            if (ImGuiNET.ImGui.TreeNodeEx("Atlas Maps", ImGuiNET.ImGuiTreeNodeFlags.DefaultOpen))
+            if (ImGui.TreeNodeEx("Atlas Maps", ImGuiTreeNodeFlags.DefaultOpen))
             {
                 
-                ImGuiNET.ImGui.AlignTextToFramePadding();
-                ImGuiNET.ImGui.Text("Sort:");
-                ImGuiNET.ImGui.SameLine();
-                ImGuiNET.ImGui.TextDisabled("Steps");
+                ImGui.AlignTextToFramePadding();
+                ImGui.Text("Sort:");
+                ImGui.SameLine();
+                ImGui.TextDisabled("Steps");
 
-                ImGuiNET.ImGui.SameLine();
-                ImGuiNET.ImGui.Dummy(new Vector2(12, 0));
-                ImGuiNET.ImGui.SameLine();
+                ImGui.SameLine();
+                ImGui.Dummy(new Vector2(12, 0));
+                ImGui.SameLine();
 
-                ImGuiNET.ImGui.AlignTextToFramePadding();
-                ImGuiNET.ImGui.Text("Max Items:");
-                ImGuiNET.ImGui.SameLine();
+                ImGui.AlignTextToFramePadding();
+                ImGui.Text("Max Items:");
+                ImGui.SameLine();
 
                 int maxItems = Settings.WaypointAtlasMaxItems.Value;
-                ImGuiNET.ImGui.SetNextItemWidth(50);
-                if (ImGuiNET.ImGui.InputInt("##max", ref maxItems, 0, 0))
+                ImGui.SetNextItemWidth(50);
+                if (ImGui.InputInt("##max", ref maxItems, 0, 0))
                     Settings.WaypointAtlasMaxItems.Value = Math.Clamp(maxItems, 5, 250);
 
                 
-                ImGuiNET.ImGui.SameLine();
-                if (ImGuiNET.ImGui.SmallButton("-##max"))
+                ImGui.SameLine();
+                if (ImGui.SmallButton("-##max"))
                     Settings.WaypointAtlasMaxItems.Value = Math.Clamp(Settings.WaypointAtlasMaxItems.Value - 5, 5, 250);
-                ImGuiNET.ImGui.SameLine();
-                if (ImGuiNET.ImGui.SmallButton("+##max"))
+                ImGui.SameLine();
+                if (ImGui.SmallButton("+##max"))
                     Settings.WaypointAtlasMaxItems.Value = Math.Clamp(Settings.WaypointAtlasMaxItems.Value + 5, 5, 250);
 
-                ImGuiNET.ImGui.SameLine();
+                ImGui.SameLine();
                 bool unlockedOnly = Settings.WaypointAtlasUnlockedOnly.Value;
-                if (ImGuiNET.ImGui.Checkbox("Unlocked Maps Only", ref unlockedOnly))
+                if (ImGui.Checkbox("Unlocked Maps Only", ref unlockedOnly))
                     Settings.WaypointAtlasUnlockedOnly.Value = unlockedOnly;
 
                 
-                ImGuiNET.ImGui.Text("Search:");
-                ImGuiNET.ImGui.SameLine();
+                ImGui.Text("Search:");
+                ImGui.SameLine();
                 
-                var searchWidth = Math.Max(180f, ImGuiNET.ImGui.GetContentRegionAvail().X * 0.35f);
-                ImGuiNET.ImGui.SetNextItemWidth(searchWidth);
-                ImGuiNET.ImGui.InputText("##search", ref _atlasSearch, 64);
+                var searchWidth = Math.Max(180f, ImGui.GetContentRegionAvail().X * 0.35f);
+                ImGui.SetNextItemWidth(searchWidth);
+                ImGui.InputText("##search", ref _atlasSearch, 64);
 
                 DrawNavigatorStepsFilterControls("atlas");
 
-                ImGuiNET.ImGui.Spacing();
+                ImGui.Spacing();
 
                 
                 var flags2 =
-                    ImGuiNET.ImGuiTableFlags.RowBg |
-                    ImGuiNET.ImGuiTableFlags.BordersInnerH |
-                    ImGuiNET.ImGuiTableFlags.ScrollY |
-                    ImGuiNET.ImGuiTableFlags.SizingStretchProp |
-                    ImGuiNET.ImGuiTableFlags.Resizable;
+                    ImGuiTableFlags.RowBg |
+                    ImGuiTableFlags.BordersInnerH |
+                    ImGuiTableFlags.ScrollY |
+                    ImGuiTableFlags.SizingStretchProp |
+                    ImGuiTableFlags.Resizable;
 
-                var atlasAvail = ImGuiNET.ImGui.GetContentRegionAvail();
+                var atlasAvail = ImGui.GetContentRegionAvail();
                 var tableH = Math.Max(180f, atlasAvail.Y);
                 int atlasColumnCount = (_waypointPanelAdvancedMode ? 6 : 4) + (showStepsColumn ? 1 : 0);
-                if (ImGuiNET.ImGui.BeginTable("##atlas", atlasColumnCount, flags2, new System.Numerics.Vector2(0, tableH)))
+                if (ImGui.BeginTable("##atlas", atlasColumnCount, flags2, new System.Numerics.Vector2(0, tableH)))
                 {
                     using var waypointAtlasProfile = ProfileScope("Render waypoint panel atlas list");
-                    ImGuiNET.ImGui.TableSetupColumn("Map", ImGuiNET.ImGuiTableColumnFlags.WidthStretch);
-                    ImGuiNET.ImGui.TableSetupColumn("Biome", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 130);
+                    ImGui.TableSetupColumn("Map", ImGuiTableColumnFlags.WidthStretch);
+                    ImGui.TableSetupColumn("Biome", ImGuiTableColumnFlags.WidthFixed, 130);
                     if (showStepsColumn)
-                        ImGuiNET.ImGui.TableSetupColumn("Steps", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 58);
+                        ImGui.TableSetupColumn("Steps", ImGuiTableColumnFlags.WidthFixed, 58);
                     if (_waypointPanelAdvancedMode)
                     {
-                        ImGuiNET.ImGui.TableSetupColumn("X", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 45);
-                        ImGuiNET.ImGui.TableSetupColumn("Y", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 45);
+                        ImGui.TableSetupColumn("X", ImGuiTableColumnFlags.WidthFixed, 45);
+                        ImGui.TableSetupColumn("Y", ImGuiTableColumnFlags.WidthFixed, 45);
                     }
-                    ImGuiNET.ImGui.TableSetupColumn("Jump", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 58);
-                    ImGuiNET.ImGui.TableSetupColumn("Track", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 70);
-                    ImGuiNET.ImGui.TableHeadersRow();
+                    ImGui.TableSetupColumn("Jump", ImGuiTableColumnFlags.WidthFixed, 58);
+                    ImGui.TableSetupColumn("Track", ImGuiTableColumnFlags.WidthFixed, 70);
+                    ImGui.TableHeadersRow();
 
                     ProcessWaypointAtlasCacheBudget();
                     if (!_waypointAtlasBuildActive)
@@ -1830,27 +1830,27 @@ namespace AtlasBiomeHighlighter
 
                     if (_waypointAtlasBuildActive)
                     {
-                        ImGuiNET.ImGui.TableNextRow();
-                        ImGuiNET.ImGui.TableNextColumn();
-                        ImGuiNET.ImGui.TextDisabled($"Searching... {_waypointAtlasRows.Count} shown");
-                        ImGuiNET.ImGui.TableNextColumn();
-                        ImGuiNET.ImGui.TextDisabled("cache");
+                        ImGui.TableNextRow();
+                        ImGui.TableNextColumn();
+                        ImGui.TextDisabled($"Searching... {_waypointAtlasRows.Count} shown");
+                        ImGui.TableNextColumn();
+                        ImGui.TextDisabled("cache");
                         if (showStepsColumn)
                         {
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextDisabled("-");
+                            ImGui.TableNextColumn();
+                            ImGui.TextDisabled("-");
                         }
                         if (_waypointPanelAdvancedMode)
                         {
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextDisabled("-");
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextDisabled("-");
+                            ImGui.TableNextColumn();
+                            ImGui.TextDisabled("-");
+                            ImGui.TableNextColumn();
+                            ImGui.TextDisabled("-");
                         }
-                        ImGuiNET.ImGui.TableNextColumn();
-                        ImGuiNET.ImGui.TextDisabled("...");
-                        ImGuiNET.ImGui.TableNextColumn();
-                        ImGuiNET.ImGui.TextDisabled("...");
+                        ImGui.TableNextColumn();
+                        ImGui.TextDisabled("...");
+                        ImGui.TableNextColumn();
+                        ImGui.TextDisabled("...");
                     }
 
                     int atlasRowsDrawn = 0;
@@ -1871,44 +1871,44 @@ namespace AtlasBiomeHighlighter
                             }
                         }
 
-                        ImGuiNET.ImGui.PushID(i);
-                        ImGuiNET.ImGui.TableNextRow();
+                        ImGui.PushID(i);
+                        ImGui.TableNextRow();
 
-                        ImGuiNET.ImGui.TableNextColumn();
-                        ImGuiNET.ImGui.TextUnformatted(row.Name);
+                        ImGui.TableNextColumn();
+                        ImGui.TextUnformatted(row.Name);
 
-                        ImGuiNET.ImGui.TableNextColumn();
-                        ImGuiNET.ImGui.TextUnformatted(row.Biome);
+                        ImGui.TableNextColumn();
+                        ImGui.TextUnformatted(row.Biome);
 
                         if (showStepsColumn)
                         {
-                            ImGuiNET.ImGui.TableNextColumn();
+                            ImGui.TableNextColumn();
                             if (TryGetAtlasRouteSteps(row.X, row.Y, out var steps))
-                                ImGuiNET.ImGui.TextUnformatted(steps.ToString());
+                                ImGui.TextUnformatted(steps.ToString());
                             else
-                                ImGuiNET.ImGui.TextDisabled("-");
+                                ImGui.TextDisabled("-");
                         }
 
                         if (_waypointPanelAdvancedMode)
                         {
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextUnformatted(row.X.ToString());
+                            ImGui.TableNextColumn();
+                            ImGui.TextUnformatted(row.X.ToString());
 
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextUnformatted(row.Y.ToString());
+                            ImGui.TableNextColumn();
+                            ImGui.TextUnformatted(row.Y.ToString());
                         }
 
-                        ImGuiNET.ImGui.TableNextColumn();
-                        if (ImGuiNET.ImGui.SmallButton((Settings.WaypointJumpEnabled.Value ? "Jump" : "Jump off") + $"##mapjump_{row.X}_{row.Y}"))
+                        ImGui.TableNextColumn();
+                        if (ImGui.SmallButton((Settings.WaypointJumpEnabled.Value ? "Jump" : "Jump off") + $"##mapjump_{row.X}_{row.Y}"))
                         {
                             if (Settings.WaypointJumpEnabled.Value)
                                 QueueWaypointJumpToCoord(row.X, row.Y);
                         }
-                        if (ImGuiNET.ImGui.IsItemHovered())
-                            ImGuiNET.ImGui.SetTooltip("Pan atlas to this map without moving the mouse.");
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip("Pan atlas to this map without moving the mouse.");
 
-                        ImGuiNET.ImGui.TableNextColumn();
-                        if (ImGuiNET.ImGui.SmallButton((hasWp ? "Untrack" : "Track") + $"##maptrack_{row.X}_{row.Y}"))
+                        ImGui.TableNextColumn();
+                        if (ImGui.SmallButton((hasWp ? "Untrack" : "Track") + $"##maptrack_{row.X}_{row.Y}"))
                         {
                             if (hasWp)
                             {
@@ -1923,86 +1923,86 @@ namespace AtlasBiomeHighlighter
                             }
                         }
 
-                        ImGuiNET.ImGui.PopID();
+                        ImGui.PopID();
                     }
 
-                    ImGuiNET.ImGui.EndTable();
+                    ImGui.EndTable();
                 }
 
-                ImGuiNET.ImGui.TreePop();
+                ImGui.TreePop();
             }
 
-            ImGuiNET.ImGui.Spacing();
-            if (ImGuiNET.ImGui.TreeNodeEx("Mechanic", ImGuiNET.ImGuiTreeNodeFlags.DefaultOpen))
+            ImGui.Spacing();
+            if (ImGui.TreeNodeEx("Mechanic", ImGuiTreeNodeFlags.DefaultOpen))
             {
-                ImGuiNET.ImGui.TextDisabled("Detected Map Content / Mechanics from Special Highlights. Use Search below to filter by map or mechanic name.");
+                ImGui.TextDisabled("Detected Map Content / Mechanics from Special Highlights. Use Search below to filter by map or mechanic name.");
 
-                ImGuiNET.ImGui.AlignTextToFramePadding();
-                ImGuiNET.ImGui.Text("Sort:");
-                ImGuiNET.ImGui.SameLine();
-                ImGuiNET.ImGui.TextDisabled("Steps");
+                ImGui.AlignTextToFramePadding();
+                ImGui.Text("Sort:");
+                ImGui.SameLine();
+                ImGui.TextDisabled("Steps");
 
-                ImGuiNET.ImGui.SameLine();
-                ImGuiNET.ImGui.Dummy(new Vector2(12, 0));
-                ImGuiNET.ImGui.SameLine();
+                ImGui.SameLine();
+                ImGui.Dummy(new Vector2(12, 0));
+                ImGui.SameLine();
 
-                ImGuiNET.ImGui.AlignTextToFramePadding();
-                ImGuiNET.ImGui.Text("Max Items:");
-                ImGuiNET.ImGui.SameLine();
+                ImGui.AlignTextToFramePadding();
+                ImGui.Text("Max Items:");
+                ImGui.SameLine();
 
                 int mechanicMaxItems = Settings.WaypointAtlasMaxItems.Value;
-                ImGuiNET.ImGui.SetNextItemWidth(50);
-                if (ImGuiNET.ImGui.InputInt("##mechanic_max", ref mechanicMaxItems, 0, 0))
+                ImGui.SetNextItemWidth(50);
+                if (ImGui.InputInt("##mechanic_max", ref mechanicMaxItems, 0, 0))
                     Settings.WaypointAtlasMaxItems.Value = Math.Clamp(mechanicMaxItems, 5, 250);
 
-                ImGuiNET.ImGui.SameLine();
-                if (ImGuiNET.ImGui.SmallButton("-##mechanic_max"))
+                ImGui.SameLine();
+                if (ImGui.SmallButton("-##mechanic_max"))
                     Settings.WaypointAtlasMaxItems.Value = Math.Clamp(Settings.WaypointAtlasMaxItems.Value - 5, 5, 250);
-                ImGuiNET.ImGui.SameLine();
-                if (ImGuiNET.ImGui.SmallButton("+##mechanic_max"))
+                ImGui.SameLine();
+                if (ImGui.SmallButton("+##mechanic_max"))
                     Settings.WaypointAtlasMaxItems.Value = Math.Clamp(Settings.WaypointAtlasMaxItems.Value + 5, 5, 250);
 
-                ImGuiNET.ImGui.SameLine();
+                ImGui.SameLine();
                 bool mechanicUnlockedOnly = Settings.WaypointAtlasUnlockedOnly.Value;
-                if (ImGuiNET.ImGui.Checkbox("Unlocked Maps Only##mechanic_unlocked", ref mechanicUnlockedOnly))
+                if (ImGui.Checkbox("Unlocked Maps Only##mechanic_unlocked", ref mechanicUnlockedOnly))
                     Settings.WaypointAtlasUnlockedOnly.Value = mechanicUnlockedOnly;
 
-                ImGuiNET.ImGui.Text("Search:");
-                ImGuiNET.ImGui.SameLine();
-                var mechanicSearchWidth = Math.Max(180f, ImGuiNET.ImGui.GetContentRegionAvail().X * 0.35f);
-                ImGuiNET.ImGui.SetNextItemWidth(mechanicSearchWidth);
-                ImGuiNET.ImGui.InputText("##mechanic_search", ref _mechanicSearch, 64);
+                ImGui.Text("Search:");
+                ImGui.SameLine();
+                var mechanicSearchWidth = Math.Max(180f, ImGui.GetContentRegionAvail().X * 0.35f);
+                ImGui.SetNextItemWidth(mechanicSearchWidth);
+                ImGui.InputText("##mechanic_search", ref _mechanicSearch, 64);
 
                 DrawNavigatorStepsFilterControls("mechanic");
 
-                ImGuiNET.ImGui.Spacing();
+                ImGui.Spacing();
 
                     var mechanicFlags =
-                        ImGuiNET.ImGuiTableFlags.RowBg |
-                        ImGuiNET.ImGuiTableFlags.BordersInnerH |
-                        ImGuiNET.ImGuiTableFlags.ScrollY |
-                        ImGuiNET.ImGuiTableFlags.SizingStretchProp |
-                        ImGuiNET.ImGuiTableFlags.Resizable;
+                        ImGuiTableFlags.RowBg |
+                        ImGuiTableFlags.BordersInnerH |
+                        ImGuiTableFlags.ScrollY |
+                        ImGuiTableFlags.SizingStretchProp |
+                        ImGuiTableFlags.Resizable;
 
-                    var mechanicAvail = ImGuiNET.ImGui.GetContentRegionAvail();
+                    var mechanicAvail = ImGui.GetContentRegionAvail();
                     var mechanicTableH = Math.Max(160f, mechanicAvail.Y);
                     int mechanicColumnCount = (_waypointPanelAdvancedMode ? 7 : 5) + (showStepsColumn ? 1 : 0);
-                    if (ImGuiNET.ImGui.BeginTable("##atlas_mechanics", mechanicColumnCount, mechanicFlags, new Vector2(0, mechanicTableH)))
+                    if (ImGui.BeginTable("##atlas_mechanics", mechanicColumnCount, mechanicFlags, new Vector2(0, mechanicTableH)))
                     {
                         using var waypointMechanicProfile = ProfileScope("Render waypoint panel mechanic list");
-                        ImGuiNET.ImGui.TableSetupColumn("Mechanic", ImGuiNET.ImGuiTableColumnFlags.WidthStretch);
-                        ImGuiNET.ImGui.TableSetupColumn("Map", ImGuiNET.ImGuiTableColumnFlags.WidthStretch);
-                        ImGuiNET.ImGui.TableSetupColumn("Biome", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 110);
+                        ImGui.TableSetupColumn("Mechanic", ImGuiTableColumnFlags.WidthStretch);
+                        ImGui.TableSetupColumn("Map", ImGuiTableColumnFlags.WidthStretch);
+                        ImGui.TableSetupColumn("Biome", ImGuiTableColumnFlags.WidthFixed, 110);
                         if (showStepsColumn)
-                            ImGuiNET.ImGui.TableSetupColumn("Steps", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 58);
+                            ImGui.TableSetupColumn("Steps", ImGuiTableColumnFlags.WidthFixed, 58);
                         if (_waypointPanelAdvancedMode)
                         {
-                            ImGuiNET.ImGui.TableSetupColumn("X", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 45);
-                            ImGuiNET.ImGui.TableSetupColumn("Y", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 45);
+                            ImGui.TableSetupColumn("X", ImGuiTableColumnFlags.WidthFixed, 45);
+                            ImGui.TableSetupColumn("Y", ImGuiTableColumnFlags.WidthFixed, 45);
                         }
-                        ImGuiNET.ImGui.TableSetupColumn("Jump", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 58);
-                        ImGuiNET.ImGui.TableSetupColumn("Track", ImGuiNET.ImGuiTableColumnFlags.WidthFixed, 70);
-                        ImGuiNET.ImGui.TableHeadersRow();
+                        ImGui.TableSetupColumn("Jump", ImGuiTableColumnFlags.WidthFixed, 58);
+                        ImGui.TableSetupColumn("Track", ImGuiTableColumnFlags.WidthFixed, 70);
+                        ImGui.TableHeadersRow();
 
                         ProcessWaypointMechanicCacheBudget();
                         if (!_waypointMechanicBuildActive)
@@ -2010,29 +2010,29 @@ namespace AtlasBiomeHighlighter
 
                         if (_waypointMechanicBuildActive)
                         {
-                            ImGuiNET.ImGui.TableNextRow();
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextDisabled($"Searching... {_waypointMechanicRows.Count} shown");
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextDisabled("cache");
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextDisabled("-");
+                            ImGui.TableNextRow();
+                            ImGui.TableNextColumn();
+                            ImGui.TextDisabled($"Searching... {_waypointMechanicRows.Count} shown");
+                            ImGui.TableNextColumn();
+                            ImGui.TextDisabled("cache");
+                            ImGui.TableNextColumn();
+                            ImGui.TextDisabled("-");
                             if (showStepsColumn)
                             {
-                                ImGuiNET.ImGui.TableNextColumn();
-                                ImGuiNET.ImGui.TextDisabled("-");
+                                ImGui.TableNextColumn();
+                                ImGui.TextDisabled("-");
                             }
                             if (_waypointPanelAdvancedMode)
                             {
-                                ImGuiNET.ImGui.TableNextColumn();
-                                ImGuiNET.ImGui.TextDisabled("-");
-                                ImGuiNET.ImGui.TableNextColumn();
-                                ImGuiNET.ImGui.TextDisabled("-");
+                                ImGui.TableNextColumn();
+                                ImGui.TextDisabled("-");
+                                ImGui.TableNextColumn();
+                                ImGui.TextDisabled("-");
                             }
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextDisabled("...");
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextDisabled("...");
+                            ImGui.TableNextColumn();
+                            ImGui.TextDisabled("...");
+                            ImGui.TableNextColumn();
+                            ImGui.TextDisabled("...");
                         }
 
                         int mechanicRowsDrawn = 0;
@@ -2053,47 +2053,47 @@ namespace AtlasBiomeHighlighter
                                 }
                             }
 
-                            ImGuiNET.ImGui.PushID($"mechanic_{i}");
-                            ImGuiNET.ImGui.TableNextRow();
+                            ImGui.PushID($"mechanic_{i}");
+                            ImGui.TableNextRow();
 
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextUnformatted(row.Mechanics);
+                            ImGui.TableNextColumn();
+                            ImGui.TextUnformatted(row.Mechanics);
 
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextUnformatted(row.MapName);
+                            ImGui.TableNextColumn();
+                            ImGui.TextUnformatted(row.MapName);
 
-                            ImGuiNET.ImGui.TableNextColumn();
-                            ImGuiNET.ImGui.TextUnformatted(row.Biome);
+                            ImGui.TableNextColumn();
+                            ImGui.TextUnformatted(row.Biome);
 
                             if (showStepsColumn)
                             {
-                                ImGuiNET.ImGui.TableNextColumn();
+                                ImGui.TableNextColumn();
                                 if (TryGetAtlasRouteSteps(row.X, row.Y, out var steps))
-                                    ImGuiNET.ImGui.TextUnformatted(steps.ToString());
+                                    ImGui.TextUnformatted(steps.ToString());
                                 else
-                                    ImGuiNET.ImGui.TextDisabled("-");
+                                    ImGui.TextDisabled("-");
                             }
 
                             if (_waypointPanelAdvancedMode)
                             {
-                                ImGuiNET.ImGui.TableNextColumn();
-                                ImGuiNET.ImGui.TextUnformatted(row.X.ToString());
+                                ImGui.TableNextColumn();
+                                ImGui.TextUnformatted(row.X.ToString());
 
-                                ImGuiNET.ImGui.TableNextColumn();
-                                ImGuiNET.ImGui.TextUnformatted(row.Y.ToString());
+                                ImGui.TableNextColumn();
+                                ImGui.TextUnformatted(row.Y.ToString());
                             }
 
-                            ImGuiNET.ImGui.TableNextColumn();
-                            if (ImGuiNET.ImGui.SmallButton((Settings.WaypointJumpEnabled.Value ? "Jump" : "Jump off") + $"##mechjump_{row.X}_{row.Y}"))
+                            ImGui.TableNextColumn();
+                            if (ImGui.SmallButton((Settings.WaypointJumpEnabled.Value ? "Jump" : "Jump off") + $"##mechjump_{row.X}_{row.Y}"))
                             {
                                 if (Settings.WaypointJumpEnabled.Value)
                                     QueueWaypointJumpToCoord(row.X, row.Y);
                             }
-                            if (ImGuiNET.ImGui.IsItemHovered())
-                                ImGuiNET.ImGui.SetTooltip("Pan atlas to this mechanic map without moving the mouse.");
+                            if (ImGui.IsItemHovered())
+                                ImGui.SetTooltip("Pan atlas to this mechanic map without moving the mouse.");
 
-                            ImGuiNET.ImGui.TableNextColumn();
-                            if (ImGuiNET.ImGui.SmallButton((hasWp ? "Untrack" : "Track") + $"##mechtrack_{row.X}_{row.Y}"))
+                            ImGui.TableNextColumn();
+                            if (ImGui.SmallButton((hasWp ? "Untrack" : "Track") + $"##mechtrack_{row.X}_{row.Y}"))
                             {
                                 if (hasWp)
                                 {
@@ -2110,27 +2110,27 @@ namespace AtlasBiomeHighlighter
                                     AddWaypoint(row.Node, waypointName);
                                 }
                             }
-                            if (ImGuiNET.ImGui.IsItemHovered())
-                                ImGuiNET.ImGui.SetTooltip("Track/untrack this mechanic map as a waypoint, so arrows and shortest-path routing can target it.");
+                            if (ImGui.IsItemHovered())
+                                ImGui.SetTooltip("Track/untrack this mechanic map as a waypoint, so arrows and shortest-path routing can target it.");
 
-                            ImGuiNET.ImGui.PopID();
+                            ImGui.PopID();
                         }
 
-                        ImGuiNET.ImGui.EndTable();
+                        ImGui.EndTable();
                     }
 
-                ImGuiNET.ImGui.TreePop();
+                ImGui.TreePop();
             }
 
-            ImGuiNET.ImGui.End();
+            ImGui.End();
         }
 
         private static void CenterText(string text)
         {
-            var colWidth = ImGuiNET.ImGui.GetColumnWidth();
-            var txtWidth = ImGuiNET.ImGui.CalcTextSize(text).X;
+            var colWidth = ImGui.GetColumnWidth();
+            var txtWidth = ImGui.CalcTextSize(text).X;
             var indent = (colWidth - txtWidth) * 0.5f;
-            if (indent > 0) ImGuiNET.ImGui.SetCursorPosX(ImGuiNET.ImGui.GetCursorPosX() + indent);
+            if (indent > 0) ImGui.SetCursorPosX(ImGui.GetCursorPosX() + indent);
         }
 
         private static void DrawWorldDirectionIndicator(Vector2 worldCoord1, Vector2 worldCoord2)
@@ -2141,26 +2141,26 @@ namespace AtlasBiomeHighlighter
             direction = Vector2.Normalize(direction);
 
             CenterText($"{distance / 1000:N0}");
-            ImGuiNET.ImGui.Text($"{distance / 1000:N0}");
+            ImGui.Text($"{distance / 1000:N0}");
 
-            ImGuiNET.ImGui.TableNextColumn();
-            ImGuiNET.ImGui.TableSetColumnIndex(4);
+            ImGui.TableNextColumn();
+            ImGui.TableSetColumnIndex(4);
 
             var arrowSize = new Vector2(45, 45);
-            var center = ImGuiNET.ImGui.GetCursorScreenPos() + arrowSize / 2;
+            var center = ImGui.GetCursorScreenPos() + arrowSize / 2;
 
-            var drawList = ImGuiNET.ImGui.GetWindowDrawList();
+            var drawList = ImGui.GetWindowDrawList();
             var arrowEnd = center + direction * (arrowSize.X / 2 - 5);
-            drawList.AddLine(center, arrowEnd, ImGuiNET.ImGui.GetColorU32(ImGuiNET.ImGuiCol.Text), 2f);
+            drawList.AddLine(center, arrowEnd, ImGui.GetColorU32(ImGuiCol.Text), 2f);
 
             var perp = new Vector2(-direction.Y, direction.X);
             drawList.AddTriangleFilled(
                 arrowEnd,
                 arrowEnd - direction * 8f + perp * 4f,
                 arrowEnd - direction * 8f - perp * 4f,
-                ImGuiNET.ImGui.GetColorU32(ImGuiNET.ImGuiCol.Text));
+                ImGui.GetColorU32(ImGuiCol.Text));
 
-            ImGuiNET.ImGui.Dummy(arrowSize);
+            ImGui.Dummy(arrowSize);
         }
 
         

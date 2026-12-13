@@ -4,7 +4,7 @@ using System.Linq;
 using System.Numerics;
 using System.Windows.Forms;
 using ExileCore2.Shared.Nodes;
-using ImGuiNET;
+using Hexa.NET.ImGui;
 
 namespace AtlasBiomeHighlighter
 {
@@ -481,7 +481,7 @@ namespace AtlasBiomeHighlighter
             }
 
             const float tabBarHeight = 26f;
-            bool tabsOpen = ImGui.BeginChild("##preferred_group_tabs", new Vector2(0, tabBarHeight), ImGuiChildFlags.Border, ImGuiWindowFlags.HorizontalScrollbar);
+            bool tabsOpen = ImGui.BeginChild("##preferred_group_tabs", new Vector2(0, tabBarHeight), ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar);
             if (tabsOpen)
             {
                 float avail = ImGui.GetContentRegionAvail().X;
@@ -564,7 +564,7 @@ namespace AtlasBiomeHighlighter
 
             ImGui.TextDisabled("Select maps / mechanics for this group:");
             ImGui.InputText("Filter##preferred", ref _preferredFilter, 128);
-            ImGui.BeginChild("##preferred_maps_child", new Vector2(0, 300), ImGuiChildFlags.Border, ImGuiWindowFlags.None);
+            ImGui.BeginChild("##preferred_maps_child", new Vector2(0, 300), ImGuiChildFlags.Borders, ImGuiWindowFlags.None);
 
             DrawPreferredCategory("Normal Maps", activeGroup, key => IsPreferredInCategory(key, PreferredNormalMaps));
             DrawPreferredCategory("Bosses", activeGroup, key => IsPreferredInCategory(key, PreferredBosses));
