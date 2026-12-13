@@ -25,7 +25,6 @@ namespace AtlasBiomeHighlighter
         // AtlasButtonNode.Rumors is Dictionary<string, int>, so discovery can use the exact
         // cached game-facing API instead of walking tooltip UI trees.
         private readonly HashSet<long> _islandRumourSeenButtonKeys = new();
-        private readonly HashSet<long> _islandRumourRegionSeenScratch = new();
         private readonly List<string> _islandRumourReadScratch = new(16);
         private readonly HashSet<string> _islandRumourReadSeenScratch = new(StringComparer.Ordinal);
         private readonly List<string> _islandRumourTooltipCandidateScratch = new(3);
@@ -56,7 +55,7 @@ namespace AtlasBiomeHighlighter
         private int _islandRumourTooltipPublishIndex;
 
         private readonly Dictionary<(int x, int y), IslandRumourRegionStats> _islandRumourRegionStatsByCoordinate = new(32);
-        private int _islandRumourRegionStatsCursor;
+        private int _islandRumourGraphSize;
 
         private long _lastIslandRumourLiveTooltipRefreshMs;
         private long _lastIslandRumourTooltipDiscoveryMs;
@@ -86,8 +85,9 @@ namespace AtlasBiomeHighlighter
         private const int IslandRumourTooltipDiscoveryWhileMovingMs = 750;
         private const int IslandRumourTooltipAuthorityGraceMs = 500;
         private const int IslandRumourVisibleTooltipScore = 8;
-        private const int IslandRumourRegionStatsFastRetryMs = 120;
-        private const int IslandRumourRegionStatsRetryMs = 1500;
+        private const int IslandRegionShift = 4;
+        private const int IslandRegionSize = 1 << IslandRegionShift;
+        private const float IslandAnchorToleranceSquared = 4f;
         private const float IslandRumourCameraMotionThresholdSquared = 0.64f;
         private const int IslandRumourTextCacheMaxEntries = 1024;
         private const int IslandRumourCacheMaxButtonsPerTick = 16;
@@ -115,10 +115,12 @@ namespace AtlasBiomeHighlighter
             public IslandRumourTableRow[] TableRows = Array.Empty<IslandRumourTableRow>();
             public string Signature = string.Empty;
             public (int x, int y)? RegionCoordinate;
+            public (int x, int y)? AnchorCoordinate;
+            public long NextAnchorCheckMs;
             public int RegionMapCount;
             public int RegionGrandExpeditionCount;
             public string RegionStatsSource = string.Empty;
-            public string RegionStatsText = string.Empty;
+            public string RegionStatsText = "Maps --  |  GE --";
             public IslandRumourTableLayout? TableLayout;
             public bool RegionStatsResolved;
             public long LastVisibleTooltipReadMs;
@@ -280,7 +282,7 @@ namespace AtlasBiomeHighlighter
             _islandRumourTooltipPublishByKey.Clear();
             _islandRumourTooltipPublishIndex = 0;
             _islandRumourRegionStatsByCoordinate.Clear();
-            _islandRumourRegionStatsCursor = 0;
+            _islandRumourGraphSize = 0;
             _lastIslandRumourLiveTooltipRefreshMs = 0;
             _lastIslandRumourTooltipDiscoveryMs = 0;
             _islandRumourLastButtonCount = 0;
@@ -292,7 +294,6 @@ namespace AtlasBiomeHighlighter
             _islandRumourForceRefresh = true;
             _islandRumourTextSizeCache.Clear();
             _islandRumourFittedTextCache.Clear();
-            _islandRumourRegionSeenScratch.Clear();
             _islandRumourCameraAnchorNode = null;
             _islandRumourHasCameraAnchorCenter = false;
             _islandRumourLastCameraMovementMs = 0;
@@ -363,9 +364,6 @@ namespace AtlasBiomeHighlighter
                 }
             }
 
-            // Maps / GE use the exact existing resolver, but only one unresolved region is
-            // processed per tick and results are shared by RegionCoordinate. This removes the
-            // former burst where every card resolved its complete region in a single frame.
             long regionStatsStart = Stopwatch.GetTimestamp();
             ProcessIslandRumourRegionStats(now, cameraMoving);
             ReportProfileElapsedTicks(
@@ -911,16 +909,12 @@ namespace AtlasBiomeHighlighter
             bool isVisiblyAuthoritative)
         {
             long buttonKey = GetIslandRumourButtonKey(button);
-            var snapshot = UpsertIslandRumourSnapshot(
+            UpsertIslandRumourSnapshot(
                 button,
                 buttonKey,
                 rumours,
                 now,
                 isTooltipAuthoritative: isVisiblyAuthoritative);
-
-            // Maps / GE are region constants. Apply an already cached region result immediately;
-            // uncached regions are resolved by the one-item-per-tick scheduler.
-            TryApplyCachedIslandRumourRegionStats(snapshot);
 
             _islandRumourLastSource = isVisiblyAuthoritative
                 ? "Tooltip active text (live)"
@@ -1286,23 +1280,6 @@ namespace AtlasBiomeHighlighter
             if (isTooltipAuthoritative)
                 snapshot.LastVisibleTooltipReadMs = now;
 
-            if (!snapshot.RegionCoordinate.HasValue)
-            {
-                var region = button.RegionCoordinate;
-                if (region.X != 0 || region.Y != 0)
-                    snapshot.RegionCoordinate = (region.X, region.Y);
-            }
-
-            // Maps / GE are immutable for a region. Reuse an existing region result immediately,
-            // then resolve the small strongly typed RegionNodes list for a visible card without
-            // waiting for the round-robin compatibility worker. This keeps the footer effectively
-            // instant while preserving the slower RegionNodeElements fallback for edge cases.
-            if (!TryApplyCachedIslandRumourRegionStats(snapshot) &&
-                IsIslandRumourButtonVisible(button))
-            {
-                TryResolveIslandRumourRegionStatsFast(snapshot, button, now);
-            }
-
             snapshot.LastSeenMs = now;
             return snapshot;
         }
@@ -1369,10 +1346,16 @@ namespace AtlasBiomeHighlighter
                 return first;
 
             string second = Utility.NormalizeToken(rumours[1]);
+            if (string.CompareOrdinal(first, second) > 0)
+                (first, second) = (second, first);
             if (rumours.Count == 2)
                 return string.Concat(first, "\u001f", second);
 
             string third = Utility.NormalizeToken(rumours[2]);
+            if (string.CompareOrdinal(second, third) > 0)
+                (second, third) = (third, second);
+            if (string.CompareOrdinal(first, second) > 0)
+                (first, second) = (second, first);
             if (rumours.Count == 3)
                 return string.Concat(first, "\u001f", second, "\u001f", third);
 
@@ -1461,128 +1444,144 @@ namespace AtlasBiomeHighlighter
                 RefreshGraphCaches();
         }
 
+        private static void ResetIslandRegionStats(IslandRumourSnapshot snapshot)
+        {
+            snapshot.RegionStatsResolved = false;
+            snapshot.RegionCoordinate = null;
+            snapshot.AnchorCoordinate = null;
+            snapshot.NextAnchorCheckMs = 0;
+            snapshot.NextRegionStatsAttemptMs = 0;
+            snapshot.RegionStatsSource = string.Empty;
+            snapshot.RegionStatsText = "Maps --  |  GE --";
+            snapshot.RegionMapCount = snapshot.RegionGrandExpeditionCount = 0;
+            snapshot.TableLayout = null;
+        }
+
         private void ProcessIslandRumourRegionStats(long now, bool cameraMoving)
         {
             if (!AreIslandRumourRegionStatsRequired() || _islandRumourSnapshots.Count == 0)
                 return;
 
-            // A card that was rendered in the previous frame gets first priority. The list is
-            // screen-local and normally contains only one to three entries, so this avoids a
-            // visible footer waiting behind hundreds of off-screen Atlas buttons.
-            for (int i = 0; i < _islandRumourRenderCandidates.Count; i++)
+            if (_islandRumourGraphSize != _nodeByCoord.Count)
             {
-                var visibleSnapshot = _islandRumourRenderCandidates[i].Snapshot;
-                if (visibleSnapshot.RegionStatsResolved ||
-                    now < visibleSnapshot.NextRegionStatsAttemptMs ||
-                    visibleSnapshot.Button == null)
-                {
-                    continue;
-                }
-
-                if (TryResolveIslandRumourRegionStatsFast(
-                        visibleSnapshot,
-                        visibleSnapshot.Button,
-                        now))
-                {
+                bool grew = _nodeByCoord.Count > _islandRumourGraphSize;
+                _islandRumourGraphSize = _nodeByCoord.Count;
+                if (!grew)
                     return;
-                }
-
-                // If this ExileCore2 build has not populated RegionNodes yet, resolve the one
-                // currently displayed card through the compatibility list as soon as panning
-                // stops. This path is never run for every hidden button.
-                if (!cameraMoving)
-                {
-                    EnsureIslandRumourAtlasLookupReady();
-                    var visibleStats = ReadIslandRumourRegionStats(
-                        visibleSnapshot.Button.RegionNodeElements,
-                        "RegionNodeElements");
-                    if (visibleStats.MapCount > 0)
-                    {
-                        CompleteIslandRumourRegionStats(visibleSnapshot, visibleStats);
-                        return;
-                    }
-
-                    visibleSnapshot.NextRegionStatsAttemptMs =
-                        now + IslandRumourRegionStatsRetryMs;
-                    return;
-                }
+                _islandRumourRegionStatsByCoordinate.Clear();
+                foreach (var card in _islandRumourSnapshots)
+                    card.NextRegionStatsAttemptMs = 0;
             }
 
-            int snapshotCount = _islandRumourSnapshots.Count;
-            if (_islandRumourRegionStatsCursor >= snapshotCount)
-                _islandRumourRegionStatsCursor = 0;
-
-            for (int examined = 0; examined < snapshotCount; examined++)
+            long start = Stopwatch.GetTimestamp();
+            foreach (var candidate in _islandRumourRenderCandidates)
             {
-                int index = _islandRumourRegionStatsCursor++;
-                if (_islandRumourRegionStatsCursor >= snapshotCount)
-                    _islandRumourRegionStatsCursor = 0;
-
-                var snapshot = _islandRumourSnapshots[index];
-                if (snapshot.RegionStatsResolved || now < snapshot.NextRegionStatsAttemptMs)
+                var card = candidate.Snapshot;
+                if (card.RegionCoordinate is not { } region ||
+                    now < card.NextRegionStatsAttemptMs ||
+                    !_islandRumourSnapshotsByKey.TryGetValue(card.Key, out var current) ||
+                    !ReferenceEquals(current, card))
                     continue;
 
-                if (TryApplyCachedIslandRumourRegionStats(snapshot))
-                    return;
+                if (TryApplyCachedIslandRumourRegionStats(card))
+                    continue;
 
-                var button = snapshot.Button;
-                if (button == null)
+                try
                 {
-                    snapshot.NextRegionStatsAttemptMs = now + IslandRumourRegionStatsRetryMs;
-                    return;
+                    if (ReadIslandRegion(region, out var stats))
+                    {
+                        _islandRumourRegionStatsByCoordinate[region] = stats;
+                        ApplyIslandRumourRegionStats(card, stats);
+                    }
+                    else
+                        card.NextRegionStatsAttemptMs = now + 100;
+                }
+                catch (Exception ex)
+                {
+                    _islandRumourLastError = "Region maps: " + ex.Message;
+                    card.NextRegionStatsAttemptMs = now + 250;
                 }
 
-                // RegionNodes is a small, strongly typed list and is safe to read while the Atlas
-                // is moving. It is the normal path and avoids the old 40-50 second wait caused by
-                // the camera gate plus round-robin retries.
-                if (TryResolveIslandRumourRegionStatsFast(snapshot, button, now))
-                    return;
-
-                // RegionNodeElements is only a compatibility fallback. It can touch remote UI
-                // wrappers and reflection, so keep that heavier path away from camera movement.
-                if (cameraMoving)
-                    return;
-
-                EnsureIslandRumourAtlasLookupReady();
-                var stats = ReadIslandRumourRegionStats(
-                    button.RegionNodeElements,
-                    "RegionNodeElements");
-                if (stats.MapCount > 0)
-                {
-                    CompleteIslandRumourRegionStats(snapshot, stats);
-                }
-                else
-                {
-                    snapshot.NextRegionStatsAttemptMs = now + IslandRumourRegionStatsRetryMs;
-                }
-
-                return;
+                if (ElapsedIslandRumourMilliseconds(start) >= (cameraMoving ? 0.6 : 1.2))
+                    break;
             }
         }
 
-        private bool TryResolveIslandRumourRegionStatsFast(
-            IslandRumourSnapshot snapshot,
-            AtlasButtonNode button,
-            long now)
+        private bool ReadIslandRegion((int x, int y) region, out IslandRumourRegionStats stats)
         {
-            if (!AreIslandRumourRegionStatsRequired() || snapshot.RegionStatsResolved)
-                return snapshot.RegionStatsResolved;
-
-            if (TryApplyCachedIslandRumourRegionStats(snapshot))
-                return true;
-
-            if (now < snapshot.NextRegionStatsAttemptMs)
-                return false;
-
-            var stats = ReadIslandRumourRegionNodeStats(button.RegionNodes, "RegionNodes");
-            if (stats.MapCount <= 0)
+            stats = default;
+            int left = region.x * IslandRegionSize;
+            int top = region.y * IslandRegionSize;
+            int maps = 0;
+            int expeditions = 0;
+            for (int index = 0; index < IslandRegionSize * IslandRegionSize; index++)
             {
-                snapshot.NextRegionStatsAttemptMs = now + IslandRumourRegionStatsFastRetryMs;
-                return false;
+                var point = (left + index % IslandRegionSize, top + index / IslandRegionSize);
+                if (!_nodeByCoord.TryGetValue(point, out var node))
+                    continue;
+                if (node.Element == null)
+                    return false;
+                var actual = node.RegionCoordinate;
+                if (actual.X != region.x || actual.Y != region.y)
+                    return false;
+                if (!IsCountableRegionMap(node))
+                    continue;
+                maps++;
+                if (IsGrandExpeditionRegionMap(node))
+                    expeditions++;
             }
-
-            CompleteIslandRumourRegionStats(snapshot, stats);
+            if (maps == 0)
+                return false;
+            stats = new IslandRumourRegionStats(maps, expeditions, "Atlas anchor");
             return true;
+        }
+
+        private void BindIslandAnchor(IslandRumourSnapshot card, Vector2 bottom, long now)
+        {
+            if (!float.IsFinite(bottom.Y))
+                return;
+            try
+            {
+                if (card.AnchorCoordinate is { } coord &&
+                    _nodeByCoord.TryGetValue(coord, out var bound) &&
+                    TryGetFrameCenter(bound, out var liveCenter) &&
+                    Vector2.DistanceSquared(bottom, liveCenter) <= IslandAnchorToleranceSquared)
+                {
+                    if (!card.RegionStatsResolved)
+                        TryApplyCachedIslandRumourRegionStats(card);
+                    return;
+                }
+
+                if (now < card.NextAnchorCheckMs)
+                    return;
+                card.NextAnchorCheckMs = now + 50;
+                AtlasNodeDescription match = null;
+                foreach (var node in _visibleNodes)
+                {
+                    if (!TryGetFrameCenter(node, out var center) ||
+                        Vector2.DistanceSquared(bottom, center) > IslandAnchorToleranceSquared)
+                        continue;
+                    if (match != null)
+                        return;
+                    match = node;
+                }
+                if (match == null)
+                    return;
+
+                var point = match.Coordinate;
+                var region = match.RegionCoordinate;
+                if ((point.X >> IslandRegionShift) != region.X || (point.Y >> IslandRegionShift) != region.Y)
+                    return;
+                if (card.RegionCoordinate != (region.X, region.Y))
+                {
+                    ResetIslandRegionStats(card);
+                    card.RegionCoordinate = (region.X, region.Y);
+                }
+                card.AnchorCoordinate = (point.X, point.Y);
+                card.NextAnchorCheckMs = 0;
+                TryApplyCachedIslandRumourRegionStats(card);
+            }
+            catch (Exception ex) { _islandRumourLastError = "Island anchor: " + ex.Message; }
         }
 
         private bool AreIslandRumourRegionStatsRequired()
@@ -1591,22 +1590,10 @@ namespace AtlasBiomeHighlighter
                    Settings.FilterIslandRumourTablesByGrandExpedition.Value;
         }
 
-        private void CompleteIslandRumourRegionStats(
-            IslandRumourSnapshot snapshot,
-            IslandRumourRegionStats stats)
-        {
-            ApplyIslandRumourRegionStats(snapshot, stats);
-            snapshot.RegionStatsResolved = true;
-            snapshot.NextRegionStatsAttemptMs = long.MaxValue;
-
-            if (snapshot.RegionCoordinate.HasValue)
-                _islandRumourRegionStatsByCoordinate[snapshot.RegionCoordinate.Value] = stats;
-        }
-
         private bool TryApplyCachedIslandRumourRegionStats(IslandRumourSnapshot snapshot)
         {
-            if (snapshot.RegionStatsResolved || !snapshot.RegionCoordinate.HasValue)
-                return snapshot.RegionStatsResolved;
+            if (!snapshot.RegionCoordinate.HasValue)
+                return false;
 
             if (!_islandRumourRegionStatsByCoordinate.TryGetValue(
                     snapshot.RegionCoordinate.Value,
@@ -1616,13 +1603,13 @@ namespace AtlasBiomeHighlighter
             }
 
             ApplyIslandRumourRegionStats(snapshot, stats);
-            snapshot.RegionStatsResolved = true;
-            snapshot.NextRegionStatsAttemptMs = long.MaxValue;
             return true;
         }
 
         private void ApplyIslandRumourRegionStats(IslandRumourSnapshot snapshot, IslandRumourRegionStats stats)
         {
+            snapshot.RegionStatsResolved = true;
+            snapshot.NextRegionStatsAttemptMs = long.MaxValue;
             string statsText = stats.MapCount > 0
                 ? $"Maps {stats.MapCount}  |  GE {stats.GrandExpeditionCount}"
                 : string.Empty;
@@ -1633,180 +1620,6 @@ namespace AtlasBiomeHighlighter
             snapshot.RegionGrandExpeditionCount = stats.GrandExpeditionCount;
             snapshot.RegionStatsSource = stats.Source;
             snapshot.RegionStatsText = statsText;
-        }
-
-        private IslandRumourRegionStats ReadIslandRumourRegionStats(AtlasButtonNode button)
-        {
-            // RegionNodes is already a strongly typed List<AtlasNodeDescription> in the supplied
-            // ExileCore2 build. Prefer it over RegionNodeElements so the normal path performs no
-            // reflection, coordinate probing, or element-reference search.
-            var stats = ReadIslandRumourRegionNodeStats(button.RegionNodes, "RegionNodes");
-            if (stats.MapCount > 0)
-                return stats;
-
-            return ReadIslandRumourRegionStats(
-                button.RegionNodeElements,
-                "RegionNodeElements");
-        }
-
-        private IslandRumourRegionStats ReadIslandRumourRegionNodeStats(
-            IReadOnlyList<AtlasNodeDescription>? nodes,
-            string source)
-        {
-            if (nodes == null || nodes.Count == 0)
-                return new IslandRumourRegionStats(0, 0, string.Empty);
-
-            int mapCount = 0;
-            int grandExpeditionCount = 0;
-            _islandRumourRegionSeenScratch.Clear();
-
-            for (int i = 0; i < nodes.Count; i++)
-            {
-                var atlasNode = nodes[i];
-                if (atlasNode?.Element == null)
-                    continue;
-
-                long key = GetAtlasNodeStableKey(atlasNode);
-                if (!_islandRumourRegionSeenScratch.Add(key) || !IsCountableRegionMap(atlasNode))
-                    continue;
-
-                mapCount++;
-                if (IsGrandExpeditionRegionMap(atlasNode))
-                    grandExpeditionCount++;
-            }
-
-            return new IslandRumourRegionStats(
-                mapCount,
-                grandExpeditionCount,
-                mapCount == 0 ? string.Empty : source);
-        }
-
-        private IslandRumourRegionStats ReadIslandRumourRegionStats(IEnumerable? nodes, string source)
-        {
-            if (nodes == null)
-                return new IslandRumourRegionStats(0, 0, string.Empty);
-
-            int mapCount = 0;
-            int grandExpeditionCount = 0;
-            _islandRumourRegionSeenScratch.Clear();
-
-            foreach (var node in nodes)
-            {
-                if (node == null || !TryResolveRegionAtlasNode(node, out var atlasNode))
-                    continue;
-
-                var key = GetAtlasNodeStableKey(atlasNode);
-                if (!_islandRumourRegionSeenScratch.Add(key))
-                    continue;
-
-                if (!IsCountableRegionMap(atlasNode))
-                    continue;
-
-                mapCount++;
-                if (IsGrandExpeditionRegionMap(atlasNode))
-                    grandExpeditionCount++;
-            }
-
-            return new IslandRumourRegionStats(mapCount, grandExpeditionCount, mapCount == 0 ? string.Empty : source);
-        }
-
-        private bool TryResolveRegionAtlasNode(object regionItem, out AtlasNodeDescription atlasNode)
-        {
-            if (regionItem is AtlasNodeDescription direct && direct.Element != null)
-            {
-                atlasNode = direct;
-                return true;
-            }
-
-            var node = GetDebugMember(regionItem, "Node");
-            if (node is AtlasNodeDescription nodeDescription && nodeDescription.Element != null)
-            {
-                atlasNode = nodeDescription;
-                return true;
-            }
-
-            var description = GetDebugMember(regionItem, "Description") ?? GetDebugMember(regionItem, "AtlasNodeDescription");
-            if (description is AtlasNodeDescription descriptionNode && descriptionNode.Element != null)
-            {
-                atlasNode = descriptionNode;
-                return true;
-            }
-
-            if (TryFindAtlasNodeFromCoordinateMembers(regionItem, out atlasNode))
-                return true;
-
-            var element = GetDebugMember(regionItem, "Element") ?? regionItem;
-            if (element is AtlasNodeDescription elementDescription && elementDescription.Element != null)
-            {
-                atlasNode = elementDescription;
-                return true;
-            }
-
-            if (TryFindAtlasNodeFromCoordinateMembers(element, out atlasNode))
-                return true;
-
-            if (TryFindAtlasNodeByElementReference(element, out atlasNode))
-                return true;
-
-            atlasNode = null!;
-            return false;
-        }
-
-        private bool TryFindAtlasNodeFromCoordinateMembers(object? value, out AtlasNodeDescription atlasNode)
-        {
-            atlasNode = null!;
-            if (value == null)
-                return false;
-
-            if (TryReadIntPair(value, out var directCoordinate) &&
-                TryFindAtlasNodeByCoord(directCoordinate.x, directCoordinate.y, out var directNode) &&
-                directNode?.Element != null)
-            {
-                atlasNode = directNode;
-                return true;
-            }
-
-            foreach (var memberName in RegionCoordinateMemberNames)
-            {
-                if (!TryReadIntPair(GetDebugMember(value, memberName), out var coordinate))
-                    continue;
-
-                if (TryFindAtlasNodeByCoord(coordinate.x, coordinate.y, out var node) && node?.Element != null)
-                {
-                    atlasNode = node;
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private bool TryFindAtlasNodeByElementReference(object? element, out AtlasNodeDescription atlasNode)
-        {
-            atlasNode = null!;
-            if (element == null)
-                return false;
-
-            for (int i = 0; i < _atlasNodes.Length; i++)
-            {
-                var node = _atlasNodes[i];
-                if (node?.Element == null)
-                    continue;
-
-                if (ReferenceEquals(node.Element, element))
-                {
-                    atlasNode = node;
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static long GetAtlasNodeStableKey(AtlasNodeDescription node)
-        {
-            var coordinate = node.Coordinate;
-            return ((long)coordinate.X << 32) ^ (uint)coordinate.Y;
         }
 
         private static bool IsCountableRegionMap(AtlasNodeDescription node)
@@ -1822,6 +1635,10 @@ namespace AtlasBiomeHighlighter
 
         private static bool IsGrandExpeditionRegionMap(AtlasNodeDescription node)
         {
+            var content = node.Element?.AtlasEntry?.MapContent;
+            if (content != null && (IsGrandExpeditionContent(content.Id) || IsGrandExpeditionContent(content.Name)))
+                return true;
+
             var mechanicNames = Utility.TryGetMechanicNames(node);
             for (int i = 0; i < mechanicNames.Count; i++)
             {
@@ -1832,13 +1649,14 @@ namespace AtlasBiomeHighlighter
             return (Utility.TryGetSpecialFlags(node) & Utility.SpecialFlags.AreaContainsExpedition) != 0;
         }
 
-        private static readonly string[] RegionCoordinateMemberNames =
+        private static bool IsGrandExpeditionContent(string value)
         {
-            "Coordinate",
-            "RegionCoordinate",
-            "Coords",
-            "Coord"
-        };
+            if (string.IsNullOrWhiteSpace(value))
+                return false;
+            var token = Utility.NormalizeToken(value);
+            return token.Contains("grandexpedition", StringComparison.Ordinal) ||
+                   token.Contains("expeditiongrand", StringComparison.Ordinal);
+        }
 
         private static string ExtractRegionNodeRumour(object node)
         {
@@ -1909,8 +1727,11 @@ namespace AtlasBiomeHighlighter
         }
 
         private static bool TryGetIslandRumourButtonCenter(AtlasButtonNode? button, out Vector2 center)
+            => TryGetIslandRumourButtonBounds(button, out center, out _);
+
+        private static bool TryGetIslandRumourButtonBounds(AtlasButtonNode? button, out Vector2 center, out Vector2 bottom)
         {
-            center = default;
+            bottom = center = default;
             if (button == null)
                 return false;
 
@@ -1919,7 +1740,9 @@ namespace AtlasBiomeHighlighter
                 if (!button.IsVisible)
                     return false;
 
-                center = button.GetClientRect().Center;
+                var rect = button.GetClientRect();
+                center = rect.Center;
+                bottom = new Vector2(center.X, rect.Bottom);
                 return float.IsFinite(center.X) &&
                        float.IsFinite(center.Y) &&
                        center.X > 0f &&
@@ -1928,29 +1751,6 @@ namespace AtlasBiomeHighlighter
             catch
             {
                 center = default;
-                return false;
-            }
-        }
-
-private static bool TryReadIntPair(object? value, out (int x, int y) result)
-        {
-            result = default;
-            if (value == null)
-                return false;
-
-            try
-            {
-                var x = GetDebugMember(value, "X");
-                var y = GetDebugMember(value, "Y");
-                if (x == null || y == null)
-                    return false;
-
-                result = (Convert.ToInt32(x), Convert.ToInt32(y));
-                return true;
-            }
-            catch
-            {
-                result = default;
                 return false;
             }
         }
@@ -1972,13 +1772,14 @@ private static bool TryReadIntPair(object? value, out (int x, int y) result)
             int radius = Settings.NodeRadius.Value;
             float visibleNodeMargin = Math.Max(24f, radius + 8f);
 
+            long now = Environment.TickCount64;
+            bool needRegions = AreIslandRumourRegionStatsRequired();
             _islandRumourRenderCandidates.Clear();
             for (int i = 0; i < _islandRumourSnapshots.Count; i++)
             {
                 var snapshot = _islandRumourSnapshots[i];
                 if (snapshot.TableRows.Length == 0 ||
-                    !PassesIslandRumourGrandExpeditionFilter(snapshot) ||
-                    !TryGetIslandRumourButtonCenter(snapshot.Button, out var center))
+                    !TryGetIslandRumourButtonBounds(snapshot.Button, out var center, out var bottom))
                 {
                     continue;
                 }
@@ -1991,6 +1792,9 @@ private static bool TryReadIntPair(object? value, out (int x, int y) result)
                 {
                     continue;
                 }
+
+                if (needRegions)
+                    BindIslandAnchor(snapshot, bottom, now);
 
                 int existingIndex = FindIslandRumourRenderCandidate(center);
                 if (existingIndex < 0)
@@ -2015,6 +1819,8 @@ private static bool TryReadIntPair(object? value, out (int x, int y) result)
             for (int i = 0; i < _islandRumourRenderCandidates.Count; i++)
             {
                 var candidate = _islandRumourRenderCandidates[i];
+                if (!PassesIslandRumourGrandExpeditionFilter(candidate.Snapshot))
+                    continue;
                 try
                 {
                     RenderIslandRumourLabelTable(
