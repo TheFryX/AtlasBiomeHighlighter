@@ -39,13 +39,10 @@ namespace AtlasBiomeHighlighter
                         continue;
                     }
 
-                    var centerValue = element.Center;
-                    var center = new Vector2(centerValue.X, centerValue.Y);
-                    if (!float.IsFinite(center.X) || !float.IsFinite(center.Y))
+                    if (!TryGetFrameCenter(info.Node, out var center))
                         continue;
 
-                    var coordinateValue = info.Node.Coordinate;
-                    var coordinate = (coordinateValue.X, coordinateValue.Y);
+                    var coordinate = info.Coordinate;
                     var bucketKey = GetAtlasSignalCollisionBucketKey(center);
 
                     if (!_atlasSignalOriginBuckets.TryGetValue(bucketKey, out var bucket))

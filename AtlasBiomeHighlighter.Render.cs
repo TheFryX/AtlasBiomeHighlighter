@@ -28,29 +28,22 @@ namespace AtlasBiomeHighlighter
         
         
         
-        private readonly Dictionary<(int x, int y), ConnectionRenderNode> _connectionRenderNodeCache = new(2048);
-
-        
-        
-        
-        
+        private readonly Dictionary<AtlasNodeDescription, Vector2> _frameCenters = new(512, ReferenceEqualityComparer.Instance);
+        private readonly HashSet<(int x, int y)> _drawnNodeCoordinates = new(256);
         private readonly Dictionary<(int x, int y), Vector2> _shortestPathStableScreenByCoord = new(2048);
         private const float ConnectionViewportPadding = 96f;
         private const float MinConnectionLengthSquared = 4f;
         private long _lastConnectionDiagnosticLogMs;
 
-        private readonly struct ConnectionRenderNode
+        private bool TryGetFrameCenter(AtlasNodeDescription node, out Vector2 center)
         {
-            public ConnectionRenderNode(Vector2 center, bool unlocked, bool visited)
+            if (!_frameCenters.TryGetValue(node, out center))
             {
-                Center = center;
-                Unlocked = unlocked;
-                Visited = visited;
+                if (!TryGetRawNodeCenter(node, out center))
+                    center = new Vector2(float.NaN);
+                _frameCenters[node] = center;
             }
-
-            public Vector2 Center { get; }
-            public bool Unlocked { get; }
-            public bool Visited { get; }
+            return float.IsFinite(center.X) && float.IsFinite(center.Y);
         }
 
         public override void Render()
@@ -62,6 +55,8 @@ namespace AtlasBiomeHighlighter
             
             UpdateViewportSize();
             _currentRenderDisplaySize = ImGui.GetIO().DisplaySize;
+            _frameCenters.Clear();
+            _drawnNodeCoordinates.Clear();
 
             
             try
@@ -215,10 +210,9 @@ namespace AtlasBiomeHighlighter
                 var baseColor = colorNode?.Value ?? Settings.LabelTextColor.Value;
                 var ringColor = Utility.WithOpacity(baseColor, Settings.Opacity.Value);
                 
-                // Element.Center is a live memory-backed property. Read it once so X and Y,
-                // every ring and the queued Atlas Signal label use one coherent frame snapshot.
-                var centerValue = nd.Element.Center;
-                var center = new Vector2(centerValue.X, centerValue.Y);
+                if (!TryGetFrameCenter(nd, out var center))
+                    continue;
+
                 if (Settings.ShowLabels.Value && Settings.ModernLabelCards.Value)
                 {
                     string? placeholderReason = IsInvalidAtlasSignalPlaceholder(info, center)
@@ -250,6 +244,9 @@ namespace AtlasBiomeHighlighter
                     renderMapNameLabelOnly = false;
 
                 if (!renderOverlay && !renderMapNameLabelOnly)
+                    continue;
+
+                if (!_drawnNodeCoordinates.Add(info.Coordinate))
                     continue;
 
                 int extra = 0;
@@ -545,22 +542,17 @@ namespace AtlasBiomeHighlighter
             for (int i = 0; i < _visibleConnectionSegments.Count; i++)
             {
                 var segment = _visibleConnectionSegments[i];
-                var srcElement = segment.Source.Element;
-                var dstElement = segment.Target.Element;
-                if (srcElement is null || dstElement is null)
-                {
-                    staleSkipped++;
-                    continue;
-                }
-
                 if (!drawVisitedConnections && (segment.SourceVisited || segment.TargetVisited))
                 {
                     visitedSkipped++;
                     continue;
                 }
 
-                var a = new Vector2(srcElement.Center.X, srcElement.Center.Y);
-                var b = new Vector2(dstElement.Center.X, dstElement.Center.Y);
+                if (!TryGetFrameCenter(segment.Source, out var a) || !TryGetFrameCenter(segment.Target, out var b))
+                {
+                    staleSkipped++;
+                    continue;
+                }
 
                 long cullStart = diagnostics ? Stopwatch.GetTimestamp() : 0;
 
@@ -640,7 +632,7 @@ namespace AtlasBiomeHighlighter
                 if (!wp.Enabled) continue;
                 var key = (wp.X, wp.Y);
                 if (!_nodeByCoord.TryGetValue(key, out var nd) || nd?.Element is null) continue;
-                var center = new Vector2(nd.Element.Center.X, nd.Element.Center.Y);
+                if (!TryGetFrameCenter(nd, out var center)) continue;
                 var color = Color.FromArgb(wp.ColorArgb);
                 var thickness = Settings.WaypointRingThickness.Value + (wp.Selected ? 1 : 0);
                 DrawCircleFast(center, Settings.WaypointRingRadius.Value, color, thickness, WaypointCircleSegments);
@@ -1051,8 +1043,7 @@ namespace AtlasBiomeHighlighter
                 return _shortestPathStableScreenByCoord.TryGetValue(coord, out pos);
             }
 
-            pos = new Vector2(nd.Element.Center.X, nd.Element.Center.Y);
-            if (!IsSaneShortestPathPosition(pos, maxSaneCoordinate))
+            if (!TryGetFrameCenter(nd, out pos) || !IsSaneShortestPathPosition(pos, maxSaneCoordinate))
             {
                 return _shortestPathStableScreenByCoord.TryGetValue(coord, out pos);
             }
@@ -1221,7 +1212,7 @@ namespace AtlasBiomeHighlighter
             const int range = 11;
             var col = Settings.TowerRangeColor.Value;
             if (!Settings.DrawTowerRange.Value) return;
-            var originPos = new Vector2(originNd.Element.Center.X, originNd.Element.Center.Y);
+            if (!TryGetFrameCenter(originNd, out var originPos)) return;
 
             
             
@@ -1261,7 +1252,7 @@ namespace AtlasBiomeHighlighter
                     if (nd.Element.IsVisited) continue;
                 }
 
-                var pos = new Vector2(nd.Element.Center.X, nd.Element.Center.Y);
+                if (!TryGetFrameCenter(nd, out var pos)) continue;
                 DrawCircleFast(pos, Settings.NodeRadius.Value + 10, col, 2, 20);
                 Graphics.DrawLine(originPos, pos, 1, col);
                 count++;

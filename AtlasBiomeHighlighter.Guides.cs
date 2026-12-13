@@ -11,7 +11,6 @@ namespace AtlasBiomeHighlighter
         private const int PreferredGuidePruneMs = 2_500;
         private const int PreferredGuidePruneBudgetPerTick = 8;
         private const int PreferredGuideMaxCachedTargets = 1024;
-        private const int PreferredGuideImmediateSeedLimit = 256;
         private const float ArrowProjectionAbsoluteLimit = 2_000_000f;
         private const float LiveCenterProjectionTolerance = 320f;
 
@@ -21,8 +20,6 @@ namespace AtlasBiomeHighlighter
         private int _preferredGuidePrefHash;
         private long _preferredGuideLastPruneMs;
         private int _preferredGuidePruneIndex;
-        private int _preferredGuideImmediateSeedHash;
-        private int _preferredGuideImmediateSeedAtlasCount;
 
         private struct PreferredCoordTransform
         {
@@ -49,8 +46,6 @@ namespace AtlasBiomeHighlighter
             if (!Settings.HighlightPreferredMaps.Value)
                 return;
 
-            EnsurePreferredCacheUpToDate();
-
             if (!Settings.PreferredGuideLines.Value)
                 return;
 
@@ -58,30 +53,13 @@ namespace AtlasBiomeHighlighter
             {
                 _preferredGuidePrefHash = _preferredCacheHash;
                 ResetPreferredGuideDiscovery();
-
-                
-                
-                
-                
-                
-                SeedPreferredGuideTargetsImmediate();
             }
 
             if ((_preferredTokensExact.Count == 0 && _preferredMechanicTokensExact.Count == 0) || _atlasNodes.Length == 0)
                 return;
 
-            if (_preferredGuideImmediateSeedHash != _preferredCacheHash ||
-                _preferredGuideImmediateSeedAtlasCount != _atlasNodes.Length ||
-                _preferredGuideNodes.Count == 0)
-            {
-                SeedPreferredGuideTargetsImmediate();
-            }
-
-            if (_preferredGuideScanIndex >= _atlasNodes.Length)
-                _preferredGuideScanIndex = 0;
-
             int budget = Math.Min(PreferredGuideScanBudgetPerTick, _atlasNodes.Length);
-            for (int i = 0; i < budget; i++)
+            for (int i = 0; i < budget && _preferredGuideNodes.Count < PreferredGuideMaxCachedTargets; i++)
             {
                 if (_preferredGuideScanIndex >= _atlasNodes.Length)
                     _preferredGuideScanIndex = 0;
@@ -99,9 +77,6 @@ namespace AtlasBiomeHighlighter
 
                 _preferredGuideCoords.Add(coord);
                 _preferredGuideNodes.Add(node);
-
-                if (_preferredGuideNodes.Count >= PreferredGuideMaxCachedTargets)
-                    break;
             }
 
             long now = Environment.TickCount64;
@@ -119,60 +94,8 @@ namespace AtlasBiomeHighlighter
             _preferredGuideScanIndex = 0;
             _preferredGuideLastPruneMs = 0;
             _preferredGuidePruneIndex = 0;
-            _preferredGuideImmediateSeedHash = 0;
-            _preferredGuideImmediateSeedAtlasCount = 0;
             _preferredCoordTransform = default;
             _preferredCoordTransformLastBuildMs = 0;
-        }
-
-        private void SeedPreferredGuideTargetsImmediate()
-        {
-            _preferredGuideImmediateSeedHash = _preferredCacheHash;
-            _preferredGuideImmediateSeedAtlasCount = _atlasNodes.Length;
-
-            if ((_preferredTokensExact.Count == 0 && _preferredMechanicTokensExact.Count == 0) || _atlasNodes.Length == 0)
-                return;
-
-            
-            if (_visibleNodeInfos != null && _visibleNodeInfos.Count != 0)
-            {
-                for (int i = 0; i < _visibleNodeInfos.Count && _preferredGuideNodes.Count < PreferredGuideImmediateSeedLimit; i++)
-                {
-                    var info = _visibleNodeInfos[i];
-                    var node = info.Node;
-                    if (node?.Element is null)
-                        continue;
-
-                    var coord = (node.Coordinate.X, node.Coordinate.Y);
-                    if (_preferredGuideCoords.Contains(coord))
-                        continue;
-
-                    if (!IsPreferredGuideCandidate(info))
-                        continue;
-
-                    _preferredGuideCoords.Add(coord);
-                    _preferredGuideNodes.Add(node);
-                }
-            }
-
-            
-            
-            for (int i = 0; i < _atlasNodes.Length && _preferredGuideNodes.Count < PreferredGuideImmediateSeedLimit; i++)
-            {
-                var node = _atlasNodes[i];
-                if (node?.Element is null)
-                    continue;
-
-                var coord = (node.Coordinate.X, node.Coordinate.Y);
-                if (_preferredGuideCoords.Contains(coord))
-                    continue;
-
-                if (!IsPreferredGuideCandidate(node))
-                    continue;
-
-                _preferredGuideCoords.Add(coord);
-                _preferredGuideNodes.Add(node);
-            }
         }
 
         private bool IsPreferredGuideCandidate(AtlasNodeDescription node)
@@ -182,7 +105,7 @@ namespace AtlasBiomeHighlighter
 
             bool match = false;
 
-            if (TryGetCachedNodeTokens(node, out var nameToken, out var idToken))
+            if (_preferredTokensExact.Count != 0 && TryGetCachedNodeTokens(node, out var nameToken, out var idToken))
             {
                 match = (nameToken.Length != 0 && _preferredTokensExact.Contains(nameToken)) ||
                         (idToken.Length != 0 && _preferredTokensExact.Contains(idToken));
@@ -190,11 +113,10 @@ namespace AtlasBiomeHighlighter
 
             if (!match && _preferredMechanicTokensExact.Count != 0)
             {
-                var mechanicNames = Utility.TryGetMechanicNames(node);
-                for (int i = 0; i < mechanicNames.Count; i++)
+                var mechanics = GetNodeMechanics(node);
+                foreach (var token in mechanics.Tokens)
                 {
-                    var token = Utility.NormalizeToken(mechanicNames[i]);
-                    if (token.Length != 0 && _preferredMechanicTokensExact.Contains(token))
+                    if (_preferredMechanicTokensExact.Contains(token))
                     {
                         match = true;
                         break;
@@ -541,7 +463,7 @@ namespace AtlasBiomeHighlighter
                 if (node?.Element is null)
                     continue;
 
-                var coord = (node.Coordinate.X, node.Coordinate.Y);
+                var coord = info.Coordinate;
                 bool isCandidate = IsPreferredGuideCandidate(info);
                 if (_preferredGuideCoords.Contains(coord))
                 {
@@ -651,8 +573,6 @@ namespace AtlasBiomeHighlighter
         {
             if (!Settings.HighlightPreferredMaps.Value)
                 return;
-
-            EnsurePreferredCacheUpToDate();
 
             if (!Settings.PreferredGuideLines.Value)
                 return;

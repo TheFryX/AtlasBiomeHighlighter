@@ -24,10 +24,15 @@ namespace AtlasBiomeHighlighter
         private readonly List<ModernLabelCandidate> _modernLabelCandidates = new(256);
         private readonly List<ModernLabelRect> _modernLabelOccupiedRects = new(256);
         private long _modernLabelFrameTimeMs;
+        private long _modernLabelFrame;
+        private bool? _modernLabelCompact;
+        private const float ModernLabelCompactHysteresis = 0.01f;
+        private const float ModernLabelOverlapTolerance = 2f;
 
         private struct ModernLabelRevealState
         {
             public long LastSeenMs;
+            public long LastFrame;
             public float Progress;
         }
 
@@ -111,6 +116,7 @@ namespace AtlasBiomeHighlighter
             _modernLabelCandidates.Clear();
             _modernLabelOccupiedRects.Clear();
             _modernLabelFrameTimeMs = Environment.TickCount64;
+            _modernLabelFrame++;
             BeginAtlasSignalPositionDebugFrame();
         }
 
@@ -190,10 +196,10 @@ namespace AtlasBiomeHighlighter
                 if (name != 0)
                     return name;
 
-                var aCoord = a.Info.Node.Coordinate;
-                var bCoord = b.Info.Node.Coordinate;
-                int x = aCoord.X.CompareTo(bCoord.X);
-                return x != 0 ? x : aCoord.Y.CompareTo(bCoord.Y);
+                var aCoord = a.Info.Coordinate;
+                var bCoord = b.Info.Coordinate;
+                int x = aCoord.x.CompareTo(bCoord.x);
+                return x != 0 ? x : aCoord.y.CompareTo(bCoord.y);
             });
 
             for (int i = 0; i < _modernLabelCandidates.Count; i++)
@@ -208,18 +214,23 @@ namespace AtlasBiomeHighlighter
 
         private bool IsModernLabelCompactMode()
         {
-            if (!Settings.ModernLabelAutoCompact.Value)
+            if (!Settings.ModernLabelAutoCompact.Value || _atlasPanel == null)
+            {
+                _modernLabelCompact = null;
                 return false;
+            }
 
             try
             {
-                return _atlasPanel != null &&
-                       _atlasPanel.Scale < Settings.ModernLabelCompactScaleThreshold.Value;
+                float scale = _atlasPanel.Scale;
+                float threshold = Settings.ModernLabelCompactScaleThreshold.Value;
+                if (float.IsFinite(scale) && scale > 0 &&
+                    (!_modernLabelCompact.HasValue || Math.Abs(scale - threshold) > ModernLabelCompactHysteresis))
+                    _modernLabelCompact = scale < threshold;
             }
-            catch
-            {
-                return false;
-            }
+            catch { }
+
+            return _modernLabelCompact ?? false;
         }
 
         private void DrawModernNodeLabelCard(
@@ -937,13 +948,13 @@ namespace AtlasBiomeHighlighter
 
         private float GetModernLabelRevealOpacity(NodeRenderInfo info)
         {
-            if (!Settings.ModernLabelSmoothReveal.Value ||
-                !TryGetModernLabelPlacementKey(info, out var key))
+            if (!Settings.ModernLabelSmoothReveal.Value)
                 return 1f;
 
-            long now = _modernLabelFrameTimeMs != 0 ? _modernLabelFrameTimeMs : Environment.TickCount64;
+            var key = info.Coordinate;
+            long now = _modernLabelFrameTimeMs;
             if (!_modernLabelRevealByCoord.TryGetValue(key, out var state) ||
-                now - state.LastSeenMs > ModernLabelRevealResetMs)
+                (state.LastFrame != _modernLabelFrame - 1 && now - state.LastSeenMs > ModernLabelRevealResetMs))
             {
                 state = new ModernLabelRevealState
                 {
@@ -953,7 +964,7 @@ namespace AtlasBiomeHighlighter
             }
             else
             {
-                long elapsedMs = Math.Clamp(now - state.LastSeenMs, 0L, 50L);
+                long elapsedMs = Math.Max(0L, now - state.LastSeenMs);
                 state.Progress = Math.Min(1f, state.Progress + elapsedMs / ModernLabelRevealDurationMs);
                 state.LastSeenMs = now;
             }
@@ -961,6 +972,7 @@ namespace AtlasBiomeHighlighter
             if (_modernLabelRevealByCoord.Count >= ModernLabelPlacementCacheMaxEntries &&
                 !_modernLabelRevealByCoord.ContainsKey(key))
                 _modernLabelRevealByCoord.Clear();
+            state.LastFrame = _modernLabelFrame;
             _modernLabelRevealByCoord[key] = state;
 
             // Cubic ease-out reaches full clarity quickly while keeping the first frame soft.
@@ -1037,14 +1049,15 @@ namespace AtlasBiomeHighlighter
             }
 
             bool declutter = Settings.ModernLabelDeclutter.Value;
-            bool hasStableKey = TryGetModernLabelPlacementKey(info, out var stableKey);
+            var stableKey = info.Coordinate;
 
-            if (hasStableKey && _modernLabelPlacementByCoord.TryGetValue(stableKey, out var cachedPlacement))
+            if (_modernLabelPlacementByCoord.TryGetValue(stableKey, out var cachedPlacement))
             {
                 GetModernLabelRect(center, radius, width, height, cachedPlacement, out var cachedMin, out var cachedMax);
                 if (IsModernLabelInsideViewport(cachedMin, cachedMax))
                 {
-                    bool overlaps = declutter && DoesModernLabelOverlap(cachedMin, cachedMax);
+                    var inset = new Vector2(ModernLabelOverlapTolerance);
+                    bool overlaps = declutter && DoesModernLabelOverlap(cachedMin + inset, cachedMax - inset);
                     if (!overlaps || important)
                     {
                         panelMin = cachedMin;
@@ -1075,7 +1088,7 @@ namespace AtlasBiomeHighlighter
                 panelMin = min;
                 panelMax = max;
                 placement = candidatePlacement;
-                RememberModernLabelPlacement(stableKey, hasStableKey, placement);
+                RememberModernLabelPlacement(stableKey, placement);
                 RegisterModernLabelRect(min, max);
                 return true;
             }
@@ -1085,8 +1098,7 @@ namespace AtlasBiomeHighlighter
                 // Important labels may overlap another label, but they must remain attached
                 // to their own node. Try the remembered side first, then the remaining
                 // stable sides. Never clamp a label to the viewport edge.
-                ModernLabelPlacement preferredPlacement = hasStableKey &&
-                                                          _modernLabelPlacementByCoord.TryGetValue(stableKey, out var remembered)
+                ModernLabelPlacement preferredPlacement = _modernLabelPlacementByCoord.TryGetValue(stableKey, out var remembered)
                     ? remembered
                     : ModernLabelPlacement.Above;
 
@@ -1096,7 +1108,7 @@ namespace AtlasBiomeHighlighter
                     panelMin = preferredMin;
                     panelMax = preferredMax;
                     placement = preferredPlacement;
-                    RememberModernLabelPlacement(stableKey, hasStableKey, placement);
+                    RememberModernLabelPlacement(stableKey, placement);
                     RegisterModernLabelRect(panelMin, panelMax);
                     return true;
                 }
@@ -1114,7 +1126,7 @@ namespace AtlasBiomeHighlighter
                     panelMin = fallbackMin;
                     panelMax = fallbackMax;
                     placement = fallbackPlacement;
-                    RememberModernLabelPlacement(stableKey, hasStableKey, placement);
+                    RememberModernLabelPlacement(stableKey, placement);
                     RegisterModernLabelRect(panelMin, panelMax);
                     return true;
                 }
@@ -1126,31 +1138,8 @@ namespace AtlasBiomeHighlighter
             return false;
         }
 
-        private static bool TryGetModernLabelPlacementKey(
-            NodeRenderInfo info,
-            out (int x, int y) key)
+        private void RememberModernLabelPlacement((int x, int y) key, ModernLabelPlacement placement)
         {
-            try
-            {
-                var coordinate = info.Node.Coordinate;
-                key = (coordinate.X, coordinate.Y);
-                return true;
-            }
-            catch
-            {
-                key = default;
-                return false;
-            }
-        }
-
-        private void RememberModernLabelPlacement(
-            (int x, int y) key,
-            bool hasKey,
-            ModernLabelPlacement placement)
-        {
-            if (!hasKey)
-                return;
-
             if (_modernLabelPlacementByCoord.Count >= ModernLabelPlacementCacheMaxEntries &&
                 !_modernLabelPlacementByCoord.ContainsKey(key))
                 _modernLabelPlacementByCoord.Clear();

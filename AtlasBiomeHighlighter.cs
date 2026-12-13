@@ -23,6 +23,10 @@ namespace AtlasBiomeHighlighter
 
         private readonly Stopwatch _atlasRefreshSw = new();
         private readonly Stopwatch _screenRefreshSw = new();
+        private long _visibleAtlasAddress;
+        private bool _retryAtlasRead;
+        private long _atlasHiddenSinceMs;
+        private const int AtlasReadRetryMs = 100;
 
         
         
@@ -98,7 +102,7 @@ namespace AtlasBiomeHighlighter
 
         private void DebugPreferredMapHit(AtlasNodeDescription nd, string matchedToken, string? preferredTag, string? cachedMapName, Biome biome, Utility.SpecialFlags flags)
         {
-            if (!Settings.DebugPreferredMaps.Value)
+            if (!Settings.DebugMode.Value || !Settings.DebugPreferredMaps.Value)
                 return;
 
             try
@@ -680,7 +684,19 @@ namespace AtlasBiomeHighlighter
         private void ResetAtlasCache()
         {
             _atlasNodes = Array.Empty<AtlasNodeDescription>();
+            ResetVisibleCacheBuild();
             _visibleNodes.Clear();
+            _visibleNodeInfos.Clear();
+            _nodeByCoord.Clear();
+            ReleaseNeighborLists();
+            _visibleConnectionSegments.Clear();
+            _statusByCoord.Clear();
+            _nodeMechanics.Clear();
+            _nodeTokenCache.Clear();
+            _nodeTokenCacheFrame = 0;
+            _modernLabelCompact = null;
+            _modernLabelRevealByCoord.Clear();
+            _skippedEmptyVisiblePass = false;
             _deliriumStatusByCoordinate.Clear();
             ClearIslandRumourCache();
             ResetPreferredGuideDiscovery();
@@ -870,16 +886,40 @@ namespace AtlasBiomeHighlighter
             _atlasPanel = GameController?.IngameState?.IngameUi?.WorldMap?.AtlasPanel;
             if (_atlasPanel == null || !_atlasPanel.IsVisible)
             {
-                if (_islandRumourSnapshots.Count != 0 ||
-                    _islandRumourCameraAnchorNode != null)
-                {
+                if (_atlasHiddenSinceMs == 0)
+                    _atlasHiddenSinceMs = Environment.TickCount64;
+                if (_islandRumourSnapshots.Count != 0 || _islandRumourCameraAnchorNode != null)
                     ClearIslandRumourCache();
-                }
                 return;
             }
 
-            
-            
+            bool opening = _visibleAtlasAddress != _atlasPanel.Address ||
+                           (_atlasHiddenSinceMs != 0 && Environment.TickCount64 - _atlasHiddenSinceMs >= AtlasReadRetryMs);
+            _atlasHiddenSinceMs = 0;
+            if (opening)
+            {
+                _visibleAtlasAddress = _atlasPanel.Address;
+                ResetAtlasCache();
+            }
+
+            int refreshMs = _retryAtlasRead ? AtlasReadRetryMs : Settings.AtlasRefreshMs.Value;
+            if (opening || (!_visibleCacheBuildInProgress && _atlasRefreshSw.ElapsedMilliseconds > refreshMs))
+            {
+                var descriptions = _atlasPanel.Descriptions;
+                _atlasRefreshSw.Restart();
+                _retryAtlasRead = descriptions == null || descriptions.Count == 0;
+                if (!_retryAtlasRead)
+                {
+                    _atlasNodes = descriptions.ToArray();
+                    _nodeMechanics.Clear();
+                    using (ProfileScope("Refresh graph caches"))
+                    {
+                        RefreshGraphCaches();
+                        SyncSelectedWaypoint();
+                    }
+                }
+            }
+
             HandleHotkeys();
 
             if (Settings.HighlightPreferredMaps.Value)
@@ -902,29 +942,13 @@ namespace AtlasBiomeHighlighter
             
             TickNavigationCoordStabilityDebug();
 
-            if (_atlasRefreshSw.ElapsedMilliseconds > Settings.AtlasRefreshMs.Value)
-            {
-                _atlasNodes = _atlasPanel.Descriptions?.ToArray() ?? Array.Empty<AtlasNodeDescription>();
-                ResetVisibleCacheBuild();
-                _atlasRefreshSw.Restart();
-
-                
-                using (ProfileScope("Refresh graph caches"))
-                {
-                    RefreshGraphCaches();
-                    SyncSelectedWaypoint();
-                }
-            }
-
-            
-            
             int effectiveScreenRefreshMs = IsLowLatencyVisibleCacheEnabled()
                 ? Math.Min(Settings.ScreenRefreshMs.Value, 50)
                 : Settings.ShowLabels.Value
                     ? Math.Min(Settings.ScreenRefreshMs.Value, 250)
                     : Settings.ScreenRefreshMs.Value;
 
-            if (_visibleCacheBuildInProgress || _screenRefreshSw.ElapsedMilliseconds > effectiveScreenRefreshMs)
+            if (opening || _visibleCacheBuildInProgress || _screenRefreshSw.ElapsedMilliseconds > effectiveScreenRefreshMs)
             {
                 
                 

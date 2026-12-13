@@ -19,11 +19,10 @@ namespace AtlasBiomeHighlighter
         private int _visibleCacheBuildIndex;
         private int _visibleCacheBuildAtlasLength = -1;
         private bool _visibleCacheBuildInProgress;
+        private bool _skippedEmptyVisiblePass;
         private const int VisibleCacheBuildBudgetPerTick = 96;
-        private const int VisibleCacheBuildMinItemsBeforeTimeSlice = 16;
         private const double VisibleCacheBuildTimeBudgetMs = 2.25;
         private const int VisibleCacheLowLatencyBuildBudgetPerTick = 512;
-        private const int VisibleCacheLowLatencyMinItemsBeforeTimeSlice = 64;
         private const double VisibleCacheLowLatencyTimeBudgetMs = 4.0;
 
         private readonly Dictionary<(int x, int y), DeliriumStatusCacheEntry> _deliriumStatusByCoordinate = new(1024);
@@ -98,6 +97,7 @@ namespace AtlasBiomeHighlighter
         {
             public NodeRenderInfo(
                 AtlasNodeDescription node,
+                (int x, int y) coordinate,
                 Biome biome,
                 string biomeDisplay,
                 Utility.SpecialFlags specialFlags,
@@ -116,6 +116,7 @@ namespace AtlasBiomeHighlighter
                 int deliriumPercent)
             {
                 Node = node;
+                Coordinate = coordinate;
                 Biome = biome;
                 BiomeDisplay = biomeDisplay;
                 SpecialFlags = specialFlags;
@@ -135,6 +136,7 @@ namespace AtlasBiomeHighlighter
             }
 
             public AtlasNodeDescription Node { get; }
+            public (int x, int y) Coordinate { get; }
             public Biome Biome { get; }
             public string BiomeDisplay { get; }
             public Utility.SpecialFlags SpecialFlags { get; }
@@ -185,13 +187,10 @@ namespace AtlasBiomeHighlighter
             int buildBudget = lowLatencyLabels
                 ? VisibleCacheLowLatencyBuildBudgetPerTick
                 : VisibleCacheBuildBudgetPerTick;
-            int minItemsBeforeTimeSlice = lowLatencyLabels
-                ? VisibleCacheLowLatencyMinItemsBeforeTimeSlice
-                : VisibleCacheBuildMinItemsBeforeTimeSlice;
             double timeBudgetMs = lowLatencyLabels
                 ? VisibleCacheLowLatencyTimeBudgetMs
                 : VisibleCacheBuildTimeBudgetMs;
-            int timeSliceMask = lowLatencyLabels ? 31 : 15;
+            const int timeSliceMask = 15;
             bool needMechanicInfo =
                 HasAnyMechanicHighlightEnabled() ||
                 (Settings.HighlightPreferredMaps.Value && _preferredMechanicTokensExact.Count != 0);
@@ -252,17 +251,14 @@ namespace AtlasBiomeHighlighter
 
                     if (needMechanicInfo)
                     {
-                        var mechanicNames = Utility.TryGetMechanicNames(nd);
-                        mechanicArray = mechanicNames.Count == 0
-                            ? Array.Empty<string>()
-                            : mechanicNames.ToArray();
-                        mechanicTokenArray = mechanicArray.Length == 0
-                            ? Array.Empty<string>()
-                            : mechanicArray.Select(Utility.NormalizeToken).Where(t => t.Length != 0).Distinct(StringComparer.Ordinal).ToArray();
+                        var mechanics = GetNodeMechanics(nd);
+                        mechanicArray = mechanics.Names;
+                        mechanicTokenArray = mechanics.Tokens;
                     }
 
                     _visibleNodeInfosNext.Add(new NodeRenderInfo(
                         nd,
+                        (c.X, c.Y),
                         biome,
                         biomeDisplay,
                         sflags,
@@ -281,7 +277,7 @@ namespace AtlasBiomeHighlighter
                         deliriumPercent));
                 }
 
-                if (processed >= minItemsBeforeTimeSlice && (processed & timeSliceMask) == 0)
+                if ((processed & timeSliceMask) == 0)
                 {
                     double elapsedMs = (Stopwatch.GetTimestamp() - buildStartTimestamp) * 1000.0 / Stopwatch.Frequency;
                     if (elapsedMs >= timeBudgetMs)
@@ -293,9 +289,36 @@ namespace AtlasBiomeHighlighter
             if (_visibleCacheBuildIndex < _atlasNodes.Length)
                 return false;
 
+            if (_visibleNodeInfosNext.Count == 0 && _visibleNodeInfos.Count != 0 && !_skippedEmptyVisiblePass)
+            {
+                _skippedEmptyVisiblePass = true;
+                ResetVisibleCacheBuild();
+                return false;
+            }
+
+            _skippedEmptyVisiblePass = false;
             PublishVisibleCaches();
             ResetVisibleCacheBuild();
             return true;
+        }
+
+        private const int MechanicRefreshMs = 500;
+        private readonly Dictionary<AtlasNodeDescription, NodeMechanics> _nodeMechanics = new(512, ReferenceEqualityComparer.Instance);
+        private readonly record struct NodeMechanics(string[] Names, string[] Tokens, long ReadAtMs);
+
+        private NodeMechanics GetNodeMechanics(AtlasNodeDescription node)
+        {
+            long now = Environment.TickCount64;
+            if (_nodeMechanics.TryGetValue(node, out var cached) && now - cached.ReadAtMs < MechanicRefreshMs)
+                return cached;
+
+            var names = Utility.TryGetMechanicNames(node);
+            var result = names.Count == 0
+                ? new NodeMechanics(Array.Empty<string>(), Array.Empty<string>(), now)
+                : new NodeMechanics(names.ToArray(), names.Select(Utility.NormalizeToken)
+                    .Where(token => token.Length != 0).Distinct(StringComparer.Ordinal).ToArray(), now);
+            _nodeMechanics[node] = result;
+            return result;
         }
 
         private bool TryGetCachedDeliriumStatus(AtlasNodeDescription node, out int percent)
@@ -353,7 +376,7 @@ namespace AtlasBiomeHighlighter
                 if (node?.Element is null)
                     return false;
 
-                var center = node.Element.Center;
+                var center = node.Element.GetClientRect().Center;
                 int width = BorderX;
                 int height = BorderY;
 
@@ -402,8 +425,7 @@ namespace AtlasBiomeHighlighter
                 if (nd?.Element is null)
                     continue;
 
-                var c = nd.Coordinate;
-                var srcKey = (x: c.X, y: c.Y);
+                var srcKey = info.Coordinate;
                 if (!_neighborsByCoord.TryGetValue(srcKey, out var neighbors))
                     continue;
 

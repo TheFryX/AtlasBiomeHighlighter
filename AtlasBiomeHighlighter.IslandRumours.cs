@@ -1950,8 +1950,7 @@ namespace AtlasBiomeHighlighter
                 if (!button.IsVisible)
                     return false;
 
-                var liveCenter = button.Center;
-                center = new Vector2(liveCenter.X, liveCenter.Y);
+                center = button.GetClientRect().Center;
                 return float.IsFinite(center.X) &&
                        float.IsFinite(center.Y) &&
                        center.X > 0f &&
