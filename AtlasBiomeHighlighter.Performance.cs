@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Numerics;
 using ExileCore2.PoEMemory.Elements.AtlasElements;
 
 namespace AtlasBiomeHighlighter
@@ -161,6 +162,48 @@ namespace AtlasBiomeHighlighter
         
         
         
+        private AtlasNodeDescription _motionAnchor;
+        private Vector2 _motionCenter;
+        private long _movingUntil;
+        private long _lastMotionSample;
+        private Vector2 _preloadAhead;
+        private readonly Dictionary<AtlasNodeDescription, CachedAtlasInfo> _recentAtlasInfo =
+            new(512, ReferenceEqualityComparer.Instance);
+        private readonly record struct CachedAtlasInfo(NodeRenderInfo Info, long ReadAtMs, bool Mechanics, bool Delirium);
+
+        private bool TrackAtlasMotion(long now)
+        {
+            // Use one existing UI node, even when Rumours are disabled. Keep
+            // sampling briefly after a stop to catch the last new screen edge.
+            if (_motionAnchor == null || !TryGetRawNodeCenter(_motionAnchor, out var center))
+            {
+                _motionAnchor = _visibleNodes.Count > 0
+                    ? _visibleNodes[_visibleNodes.Count / 2]
+                    : _atlasNodes.Length > 0 ? _atlasNodes[_atlasNodes.Length / 2] : null;
+                _preloadAhead = Vector2.Zero;
+                if (_motionAnchor != null && !TryGetRawNodeCenter(_motionAnchor, out _motionCenter))
+                    _motionAnchor = null;
+            }
+            else
+            {
+                var delta = center - _motionCenter;
+                if (delta.LengthSquared() >= 1f)
+                {
+                    _movingUntil = now + 250;
+                    // If the nodes move left, the next maps enter from the right.
+                    // Look ahead at most a quarter screen, with no extra work at rest.
+                    var limit = new Vector2(BorderX, BorderY) * 0.25f;
+                    var ahead = -delta * (100f / Math.Max(1L, now - _lastMotionSample));
+                    _preloadAhead = Vector2.Clamp(ahead, -limit, limit);
+                }
+                _motionCenter = center;
+            }
+            _lastMotionSample = now;
+            if (now >= _movingUntil)
+                _preloadAhead = Vector2.Zero;
+            return now < _movingUntil;
+        }
+
         private bool RebuildVisibleCaches()
         {
             if (_atlasNodes.Length == 0)
@@ -195,6 +238,9 @@ namespace AtlasBiomeHighlighter
                 HasAnyMechanicHighlightEnabled() ||
                 (Settings.HighlightPreferredMaps.Value && _preferredMechanicTokensExact.Count != 0);
 
+            long now = Environment.TickCount64;
+            bool moving = now < _movingUntil;
+            bool needDelirium = Settings.ModernLabelCards.Value && Settings.ShowDeliriumStatus.Value;
             long buildStartTimestamp = Stopwatch.GetTimestamp();
             int processed = 0;
             int i = _visibleCacheBuildIndex;
@@ -205,84 +251,27 @@ namespace AtlasBiomeHighlighter
                 i++;
                 processed++;
 
-                if (nd?.Element is null)
-                    continue;
-
                 if (IsInVisibleCacheRange(nd, lowLatencyLabels))
                 {
-                    bool unlocked = Utility.TryIsUnlocked(nd, out var uu) && uu;
-                    bool visited = Utility.TryIsVisited(nd, out var vv) && vv;
-                    bool completed = Utility.IsMapCompleted(nd);
-
-                    var c = nd.Coordinate;
-                    _statusByCoordNext[(c.X, c.Y)] = new NodeStatus(unlocked, visited, completed);
-                    _visibleNodesNext.Add(nd);
-
-                    
-                    var biome = Utility.TryGetBiome(nd);
-                    var biomeDisplay = BiomeUtils.Display(biome);
-                    var sflags = Utility.TryGetSpecialFlags(nd);
-
-                    bool attempted = Utility.IsMapAttempted(nd);
-                    bool locked = Utility.IsMapLocked(nd);
-
-                    string? mapName = null;
-                    string nameToken = string.Empty;
-                    if (Utility.TryGetAnyMapName(nd, sflags, out var mn) && !string.IsNullOrWhiteSpace(mn))
+                    // Reuse metadata only while panning. Coordinates for drawing
+                    // always come from the live element, never a previous frame.
+                    if (moving && _recentAtlasInfo.TryGetValue(nd, out var cached) &&
+                        now - cached.ReadAtMs < 350 && cached.Mechanics == needMechanicInfo &&
+                        cached.Delirium == needDelirium)
                     {
-                        mapName = mn;
-                        nameToken = Utility.NormalizeToken(mn);
+                        StageVisibleNode(cached.Info, true);
                     }
-
-                    string idToken = string.Empty;
-                    if (Utility.TryGetNodeId(nd, out var nodeId) && !string.IsNullOrWhiteSpace(nodeId))
-                        idToken = Utility.NormalizeToken(nodeId);
-
-                    string? uniqueName = null;
-                    if ((sflags & Utility.SpecialFlags.UniqueMap) != 0 && Utility.TryGetUniqueNameFromId(nd, out var un) && !string.IsNullOrWhiteSpace(un))
-                        uniqueName = un;
-
-                    string[] mechanicArray = Array.Empty<string>();
-                    string[] mechanicTokenArray = Array.Empty<string>();
-                    bool hasDelirium = false;
-                    int deliriumPercent = 0;
-                    if (Settings.ModernLabelCards.Value && Settings.ShowDeliriumStatus.Value)
-                        hasDelirium = TryGetCachedDeliriumStatus(nd, out deliriumPercent);
-
-                    if (needMechanicInfo)
+                    else
                     {
-                        var mechanics = GetNodeMechanics(nd);
-                        mechanicArray = mechanics.Names;
-                        mechanicTokenArray = mechanics.Tokens;
+                        var info = ReadVisibleNode(nd, needMechanicInfo, needDelirium);
+                        _recentAtlasInfo[nd] = new CachedAtlasInfo(info, now, needMechanicInfo, needDelirium);
+                        StageVisibleNode(info, moving);
                     }
-
-                    _visibleNodeInfosNext.Add(new NodeRenderInfo(
-                        nd,
-                        (c.X, c.Y),
-                        biome,
-                        biomeDisplay,
-                        sflags,
-                        completed,
-                        attempted,
-                        locked,
-                        visited,
-                        unlocked,
-                        mapName,
-                        uniqueName,
-                        nameToken,
-                        idToken,
-                        mechanicArray,
-                        mechanicTokenArray,
-                        hasDelirium,
-                        deliriumPercent));
                 }
 
-                if ((processed & timeSliceMask) == 0)
-                {
-                    double elapsedMs = (Stopwatch.GetTimestamp() - buildStartTimestamp) * 1000.0 / Stopwatch.Frequency;
-                    if (elapsedMs >= timeBudgetMs)
-                        break;
-                }
+                if ((processed & timeSliceMask) == 0 &&
+                    Stopwatch.GetElapsedTime(buildStartTimestamp).TotalMilliseconds >= timeBudgetMs)
+                    break;
             }
 
             _visibleCacheBuildIndex = i;
@@ -300,6 +289,89 @@ namespace AtlasBiomeHighlighter
             PublishVisibleCaches();
             ResetVisibleCacheBuild();
             return true;
+        }
+
+        private void StageVisibleNode(NodeRenderInfo info, bool moving)
+        {
+            var status = new NodeStatus(info.Unlocked, info.Visited, info.Completed);
+            if (!_statusByCoordNext.TryAdd(info.Coordinate, status))
+                return;
+            _visibleNodesNext.Add(info.Node);
+            _visibleNodeInfosNext.Add(info);
+
+            // Publish only new arrivals immediately. Old entries are retired
+            // atomically at the end of the pass, so a partial scan cannot flicker.
+            if (moving && _statusByCoord.TryAdd(info.Coordinate, status))
+            {
+                _visibleNodes.Add(info.Node);
+                _visibleNodeInfos.Add(info);
+            }
+        }
+
+        private NodeRenderInfo ReadVisibleNode(AtlasNodeDescription nd, bool needMechanicInfo, bool needDelirium)
+        {
+            bool unlocked = Utility.TryIsUnlocked(nd, out var uu) && uu;
+            bool visited = Utility.TryIsVisited(nd, out var vv) && vv;
+            bool completed = Utility.IsMapCompleted(nd);
+
+            var c = nd.Coordinate;
+
+            var biome = Utility.TryGetBiome(nd);
+            var biomeDisplay = BiomeUtils.Display(biome);
+            var sflags = Utility.TryGetSpecialFlags(nd);
+
+            bool attempted = Utility.IsMapAttempted(nd);
+            bool locked = Utility.IsMapLocked(nd);
+
+            string? mapName = null;
+            string nameToken = string.Empty;
+            if (Utility.TryGetAnyMapName(nd, sflags, out var mn) && !string.IsNullOrWhiteSpace(mn))
+            {
+                mapName = mn;
+                nameToken = Utility.NormalizeToken(mn);
+            }
+
+            string idToken = string.Empty;
+            if (Utility.TryGetNodeId(nd, out var nodeId) && !string.IsNullOrWhiteSpace(nodeId))
+                idToken = Utility.NormalizeToken(nodeId);
+
+            string? uniqueName = null;
+            if ((sflags & Utility.SpecialFlags.UniqueMap) != 0 && Utility.TryGetUniqueNameFromId(nd, out var un) && !string.IsNullOrWhiteSpace(un))
+                uniqueName = un;
+
+            string[] mechanicArray = Array.Empty<string>();
+            string[] mechanicTokenArray = Array.Empty<string>();
+            bool hasDelirium = false;
+            int deliriumPercent = 0;
+            if (needDelirium)
+                hasDelirium = TryGetCachedDeliriumStatus(nd, out deliriumPercent);
+
+            if (needMechanicInfo)
+            {
+                var mechanics = GetNodeMechanics(nd);
+                mechanicArray = mechanics.Names;
+                mechanicTokenArray = mechanics.Tokens;
+            }
+
+            return new NodeRenderInfo(
+                nd,
+                (c.X, c.Y),
+                biome,
+                biomeDisplay,
+                sflags,
+                completed,
+                attempted,
+                locked,
+                visited,
+                unlocked,
+                mapName,
+                uniqueName,
+                nameToken,
+                idToken,
+                mechanicArray,
+                mechanicTokenArray,
+                hasDelirium,
+                deliriumPercent);
         }
 
         private const int MechanicRefreshMs = 500;
@@ -373,27 +445,22 @@ namespace AtlasBiomeHighlighter
         {
             try
             {
-                if (node?.Element is null)
+                if (!TryGetRawNodeCenter(node, out var center))
                     return false;
-
-                var center = node.Element.GetClientRect().Center;
                 int width = BorderX;
                 int height = BorderY;
 
-                if (!useModernLabelPreload)
-                    return center.X > 0 && center.X < width && center.Y > 0 && center.Y < height;
-
-                float scale = Math.Clamp(
+                float scale = useModernLabelPreload ? Math.Clamp(
                     Settings.ModernLabelPreloadViewportScale.Value,
                     Settings.ModernLabelPreloadViewportScale.Min,
-                    Settings.ModernLabelPreloadViewportScale.Max);
+                    Settings.ModernLabelPreloadViewportScale.Max) : 1f;
                 float extraX = width * Math.Max(0f, scale - 1f) * 0.5f;
                 float extraY = height * Math.Max(0f, scale - 1f) * 0.5f;
 
-                return center.X > -extraX &&
-                       center.X < width + extraX &&
-                       center.Y > -extraY &&
-                       center.Y < height + extraY;
+                return center.X > -extraX + Math.Min(0, _preloadAhead.X) &&
+                       center.X < width + extraX + Math.Max(0, _preloadAhead.X) &&
+                       center.Y > -extraY + Math.Min(0, _preloadAhead.Y) &&
+                       center.Y < height + extraY + Math.Max(0, _preloadAhead.Y);
             }
             catch
             {

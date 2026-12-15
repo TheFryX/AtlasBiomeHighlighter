@@ -27,6 +27,9 @@ namespace AtlasBiomeHighlighter
         private bool _retryAtlasRead;
         private long _atlasHiddenSinceMs;
         private const int AtlasReadRetryMs = 100;
+        private long _nextAtlasGrowthCheck;
+        private long _watchGrowthUntil;
+        private const int AtlasGrowthCheckMs = 350;
 
         
         
@@ -697,6 +700,10 @@ namespace AtlasBiomeHighlighter
             _modernLabelCompact = null;
             _modernLabelRevealByCoord.Clear();
             _skippedEmptyVisiblePass = false;
+            _recentAtlasInfo.Clear();
+            _motionAnchor = null;
+            _movingUntil = 0;
+            _nextAtlasGrowthCheck = 0;
             _deliriumStatusByCoordinate.Clear();
             ClearIslandRumourCache();
             ResetPreferredGuideDiscovery();
@@ -899,17 +906,35 @@ namespace AtlasBiomeHighlighter
             if (opening)
             {
                 _visibleAtlasAddress = _atlasPanel.Address;
+                _watchGrowthUntil = Environment.TickCount64 + 1500;
                 ResetAtlasCache();
             }
 
+            UpdateViewportSize();
+            long now = Environment.TickCount64;
+            bool viewMoving = TrackAtlasMotion(now);
             int refreshMs = _retryAtlasRead ? AtlasReadRetryMs : Settings.AtlasRefreshMs.Value;
-            if (opening || (!_visibleCacheBuildInProgress && _atlasRefreshSw.ElapsedMilliseconds > refreshMs))
+            bool refreshGraph = opening || _atlasRefreshSw.ElapsedMilliseconds >= refreshMs;
+            // A newly opened atlas can expose a non-empty but incomplete list.
+            // Check for growth without rebuilding the graph on every camera move.
+            if (viewMoving)
+                _watchGrowthUntil = Math.Max(_watchGrowthUntil, now + 500);
+            bool probeGrowth = now >= _nextAtlasGrowthCheck && now <= _watchGrowthUntil;
+            bool graphChanged = false;
+            if (!_visibleCacheBuildInProgress && (refreshGraph || probeGrowth))
             {
+                _nextAtlasGrowthCheck = now + AtlasGrowthCheckMs;
                 var descriptions = _atlasPanel.Descriptions;
-                _atlasRefreshSw.Restart();
-                _retryAtlasRead = descriptions == null || descriptions.Count == 0;
-                if (!_retryAtlasRead)
+                if (refreshGraph || (descriptions?.Count ?? 0) > _atlasNodes.Length)
                 {
+                    _atlasRefreshSw.Restart();
+                    _retryAtlasRead = descriptions == null || descriptions.Count == 0;
+                    graphChanged = !_retryAtlasRead;
+                }
+                if (graphChanged)
+                {
+                    _recentAtlasInfo.Clear();
+                    _motionAnchor = null;
                     _atlasNodes = descriptions.ToArray();
                     _nodeMechanics.Clear();
                     using (ProfileScope("Refresh graph caches"))
@@ -926,8 +951,6 @@ namespace AtlasBiomeHighlighter
                 EnsurePreferredCacheUpToDate();
 
             
-            UpdateViewportSize();
-
             using (ProfileScope("Island Rumours cache"))
             {
                 UpdateIslandRumourCache();
@@ -948,7 +971,10 @@ namespace AtlasBiomeHighlighter
                     ? Math.Min(Settings.ScreenRefreshMs.Value, 250)
                     : Settings.ScreenRefreshMs.Value;
 
-            if (opening || _visibleCacheBuildInProgress || _screenRefreshSw.ElapsedMilliseconds > effectiveScreenRefreshMs)
+            if (viewMoving)
+                effectiveScreenRefreshMs = Math.Min(16, effectiveScreenRefreshMs);
+
+            if (opening || graphChanged || _visibleCacheBuildInProgress || _screenRefreshSw.ElapsedMilliseconds >= effectiveScreenRefreshMs)
             {
                 
                 
