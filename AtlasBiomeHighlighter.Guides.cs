@@ -653,7 +653,7 @@ namespace AtlasBiomeHighlighter
             var from = origin + dir * offset;
             var toOnScreen = pos - dir * offset;
             if (Vector2.DistanceSquared(from, toOnScreen) > 4f)
-                Graphics.DrawLine(from, toOnScreen, thickness, color);
+                DrawAtlasLine(from, toOnScreen, thickness, color);
             DrawArrow(toOnScreen - dir, toOnScreen, thickness, color, arrowSize);
             if (Settings.PreferredGuideTargetPulse.Value)
                 DrawPreferredGuideTargetPulse(pos, color);

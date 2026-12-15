@@ -130,14 +130,17 @@ namespace AtlasBiomeHighlighter
 
         private readonly struct IslandRumourRegionStats
         {
-            public IslandRumourRegionStats(int mapCount, int grandExpeditionCount, string source)
+            public IslandRumourRegionStats(Dictionary<(int x, int y), bool> maps, int grandExpeditionCount, string source)
             {
-                MapCount = mapCount;
+                Maps = maps;
                 GrandExpeditionCount = grandExpeditionCount;
                 Source = source ?? string.Empty;
             }
 
-            public int MapCount { get; }
+            // The value records Grand Expedition membership. Store coordinates, never
+            // screen positions or game objects that can change during an atlas refresh.
+            public Dictionary<(int x, int y), bool> Maps { get; }
+            public int MapCount => Maps.Count;
             public int GrandExpeditionCount { get; }
             public string Source { get; }
         }
@@ -160,12 +163,14 @@ namespace AtlasBiomeHighlighter
 
         private struct IslandRumourRenderCandidate
         {
-            public IslandRumourRenderCandidate(IslandRumourSnapshot snapshot, Vector2 center)
+            public IslandRumourRenderCandidate(IslandRumourSnapshot snapshot, Vector2 center, Vector2 halfSize)
             {
                 Snapshot = snapshot;
                 Center = center;
+                HalfSize = halfSize;
             }
 
+            public Vector2 HalfSize;
             public IslandRumourSnapshot Snapshot;
             public Vector2 Center;
         }
@@ -1512,7 +1517,7 @@ namespace AtlasBiomeHighlighter
             stats = default;
             int left = region.x * IslandRegionSize;
             int top = region.y * IslandRegionSize;
-            int maps = 0;
+            var maps = new Dictionary<(int x, int y), bool>(24);
             int expeditions = 0;
             for (int index = 0; index < IslandRegionSize * IslandRegionSize; index++)
             {
@@ -1526,11 +1531,12 @@ namespace AtlasBiomeHighlighter
                     return false;
                 if (!IsCountableRegionMap(node))
                     continue;
-                maps++;
-                if (IsGrandExpeditionRegionMap(node))
+                bool expedition = IsGrandExpeditionRegionMap(node);
+                maps.Add(point, expedition);
+                if (expedition)
                     expeditions++;
             }
-            if (maps == 0)
+            if (maps.Count == 0)
                 return false;
             stats = new IslandRumourRegionStats(maps, expeditions, "Atlas anchor");
             return true;
@@ -1586,7 +1592,8 @@ namespace AtlasBiomeHighlighter
 
         private bool AreIslandRumourRegionStatsRequired()
         {
-            return Settings.ShowIslandRumourRegionStats.Value ||
+            return Settings.PreviewIslandMapsOnHover.Value ||
+                   Settings.ShowIslandRumourRegionStats.Value ||
                    Settings.FilterIslandRumourTablesByGrandExpedition.Value;
         }
 
@@ -1727,11 +1734,11 @@ namespace AtlasBiomeHighlighter
         }
 
         private static bool TryGetIslandRumourButtonCenter(AtlasButtonNode? button, out Vector2 center)
-            => TryGetIslandRumourButtonBounds(button, out center, out _);
+            => TryGetIslandRumourButtonBounds(button, out center, out _, out _);
 
-        private static bool TryGetIslandRumourButtonBounds(AtlasButtonNode? button, out Vector2 center, out Vector2 bottom)
+        private static bool TryGetIslandRumourButtonBounds(AtlasButtonNode? button, out Vector2 center, out Vector2 bottom, out Vector2 halfSize)
         {
-            bottom = center = default;
+            halfSize = bottom = center = default;
             if (button == null)
                 return false;
 
@@ -1743,6 +1750,7 @@ namespace AtlasBiomeHighlighter
                 var rect = button.GetClientRect();
                 center = rect.Center;
                 bottom = new Vector2(center.X, rect.Bottom);
+                halfSize = new Vector2(rect.Width, rect.Height) * 0.5f;
                 return float.IsFinite(center.X) &&
                        float.IsFinite(center.Y) &&
                        center.X > 0f &&
@@ -1757,8 +1765,11 @@ namespace AtlasBiomeHighlighter
 
         private void RenderIslandRumourLabels()
         {
+            bool showTables = Settings.ShowIslandRumourLabels.Value;
+            var mouse = ImGui.GetMousePos();
+            bool preview = Settings.PreviewIslandMapsOnHover.Value && InAtlasView(mouse) && !ImGui.GetIO().WantCaptureMouse;
             if (!Settings.IslandRumoursEnabled.Value ||
-                !Settings.ShowIslandRumourLabels.Value ||
+                (!showTables && !preview) ||
                 _islandRumourSnapshots.Count == 0)
             {
                 return;
@@ -1774,12 +1785,13 @@ namespace AtlasBiomeHighlighter
 
             long now = Environment.TickCount64;
             bool needRegions = AreIslandRumourRegionStatsRequired();
-            _islandRumourRenderCandidates.Clear();
             for (int i = 0; i < _islandRumourSnapshots.Count; i++)
             {
                 var snapshot = _islandRumourSnapshots[i];
                 if (snapshot.TableRows.Length == 0 ||
-                    !TryGetIslandRumourButtonBounds(snapshot.Button, out var center, out var bottom))
+                    !TryGetIslandRumourButtonBounds(snapshot.Button, out var center, out var bottom, out var halfSize) ||
+                    !InAtlasView(center) ||
+                    (!showTables && !IsBoatHit(mouse, center, halfSize)))
                 {
                     continue;
                 }
@@ -1800,7 +1812,7 @@ namespace AtlasBiomeHighlighter
                 if (existingIndex < 0)
                 {
                     _islandRumourRenderCandidates.Add(
-                        new IslandRumourRenderCandidate(snapshot, center));
+                        new IslandRumourRenderCandidate(snapshot, center, halfSize));
                     continue;
                 }
 
@@ -1808,11 +1820,19 @@ namespace AtlasBiomeHighlighter
                 if (IsBetterIslandRumourRenderSnapshot(snapshot, existing.Snapshot))
                 {
                     _islandRumourRenderCandidates[existingIndex] =
-                        new IslandRumourRenderCandidate(snapshot, center);
+                        new IslandRumourRenderCandidate(snapshot, center, halfSize);
                 }
             }
 
             if (_islandRumourRenderCandidates.Count == 0)
+                return;
+
+            if (preview)
+            {
+                try { RenderHoveredIslandMaps(mouse, radius); }
+                catch (Exception ex) { _islandRumourLastError = "Boat preview: " + ex.Message; }
+            }
+            if (!showTables)
                 return;
 
             var drawList = ImGui.GetBackgroundDrawList();
@@ -1831,6 +1851,71 @@ namespace AtlasBiomeHighlighter
                     if (_islandRumourLastError.Length == 0)
                         _islandRumourLastError = "Rumour table " + ex.GetType().Name + ": " + ex.Message;
                 }
+            }
+        }
+
+        private static bool IsBoatHit(Vector2 mouse, Vector2 center, Vector2 halfSize)
+        {
+            var delta = Vector2.Abs(mouse - center);
+            return halfSize.X > 0 && halfSize.Y > 0 &&
+                   float.IsFinite(halfSize.X) && float.IsFinite(halfSize.Y) &&
+                   delta.X <= halfSize.X && delta.Y <= halfSize.Y;
+        }
+
+        private void RenderHoveredIslandMaps(Vector2 mouse, int nodeRadius)
+        {
+            int best = -1;
+            float closest = float.PositiveInfinity;
+            for (int i = 0; i < _islandRumourRenderCandidates.Count; i++)
+            {
+                var candidate = _islandRumourRenderCandidates[i];
+                if (!IsBoatHit(mouse, candidate.Center, candidate.HalfSize))
+                    continue;
+
+                float distance = Vector2.DistanceSquared(mouse, candidate.Center);
+                if (distance < closest)
+                {
+                    closest = distance;
+                    best = i;
+                }
+            }
+
+            if (best < 0)
+                return;
+
+            var boat = _islandRumourRenderCandidates[best];
+            var card = boat.Snapshot;
+            // Do not preview a previous boat's region if Core recycled a button
+            // and its new anchor has not settled yet.
+            if (card.AnchorCoordinate is not { } anchor || card.RegionCoordinate is not { } region ||
+                !_nodeByCoord.TryGetValue(anchor, out var node) ||
+                !TryGetFrameCenter(node, out var center) ||
+                Vector2.DistanceSquared(center, boat.Center + new Vector2(0, boat.HalfSize.Y)) > IslandAnchorToleranceSquared ||
+                !_islandRumourRegionStatsByCoordinate.TryGetValue(region, out var stats))
+                return;
+
+            var dl = ImGui.GetBackgroundDrawList();
+            var cyan = Color.FromArgb(255, 66, 236, 255);
+            var gold = Color.FromArgb(255, 255, 196, 58);
+            var pad = new Vector2(2);
+            dl.AddRect(boat.Center - boat.HalfSize - pad, boat.Center + boat.HalfSize + pad, GetCachedImGuiColor(cyan), 6f);
+
+            float radius = Math.Clamp(nodeRadius + 7f, 18f, 46f);
+            bool guardOrigins = Settings.ShowLabels.Value && Settings.ModernLabelCards.Value;
+            foreach (var info in _visibleNodeInfos)
+            {
+                if (info.Visited || info.Completed ||
+                    !stats.Maps.TryGetValue(info.Coordinate, out bool expedition) ||
+                    !TryGetFrameCenter(info.Node, out var point) || !InAtlasView(point) ||
+                    IsInvalidAtlasSignalPlaceholder(info, point) ||
+                    (guardOrigins && IsAtlasSignalOriginCollision(info, point)))
+                    continue;
+
+                // The normal biome and mechanic rings remain visible inside the halo.
+                var color = expedition ? gold : cyan;
+                dl.AddCircleFilled(point, radius, GetCachedImGuiColor(Color.FromArgb(44, color)), 24);
+                dl.AddCircle(point, radius, GetCachedImGuiColor(Color.FromArgb(215, 8, 15, 22)), 32, 6f);
+                dl.AddCircle(point, radius, GetCachedImGuiColor(color), 32, 3f);
             }
         }
 
@@ -1887,7 +1972,8 @@ namespace AtlasBiomeHighlighter
         {
             var font = ImGui.GetFont();
             var layout = GetOrBuildIslandRumourTableLayout(snapshot, maxLabels, font);
-            if (layout.RowCount <= 0)
+            if (layout.RowCount <= 0 ||
+                (HasAtlasClip && layout.PanelWidth + IslandRumourViewportMargin * 2 > _atlasClipRight - _atlasClipLeft))
                 return;
 
             float panelWidth = layout.PanelWidth;
@@ -1912,8 +1998,8 @@ namespace AtlasBiomeHighlighter
             float desiredLeft = center.X - panelWidth / 2f;
             float left = Math.Clamp(
                 desiredLeft,
-                IslandRumourViewportMargin,
-                Math.Max(IslandRumourViewportMargin, _currentRenderDisplaySize.X - panelWidth - IslandRumourViewportMargin));
+                _atlasClipLeft + IslandRumourViewportMargin,
+                Math.Max(_atlasClipLeft + IslandRumourViewportMargin, _atlasClipRight - panelWidth - IslandRumourViewportMargin));
 
             // Keep geometry on the live sub-pixel button position. Text is still pixel-snapped
             // inside DrawIslandRumourTableText, so the table follows the Atlas smoothly without

@@ -49,6 +49,7 @@ namespace AtlasBiomeHighlighter
             ImGui.Indent();
             { bool v = s.Enable.Value; if (ImGui.Checkbox("Enable", ref v)) s.Enable.Value = v; }
             { bool v = s.ShowLabels.Value; if (ImGui.Checkbox("Show labels", ref v)) s.ShowLabels.Value = v; }
+            { bool v = s.RespectGamePanels.Value; if (ImGui.Checkbox("Keep overlays off game panels", ref v)) s.RespectGamePanels.Value = v; }
             { bool v = s.ShowMapNames.Value; if (ImGui.Checkbox("Show map names", ref v)) s.ShowMapNames.Value = v; }
             { bool v = s.ShowMapStatus.Value; if (ImGui.Checkbox("Show map status", ref v)) s.ShowMapStatus.Value = v; }
             { int v = s.MapNameOffsetY.Value; if (ImGui.SliderInt("Map name Y offset", ref v, s.MapNameOffsetY.Min, s.MapNameOffsetY.Max)) s.MapNameOffsetY.Value = v; }
@@ -222,6 +223,8 @@ namespace AtlasBiomeHighlighter
             ImGui.Indent();
             { bool v = s.IslandRumoursEnabled.Value; if (ImGui.Checkbox("Enable Island Rumours", ref v)) s.IslandRumoursEnabled.Value = v; }
             { bool v = s.ShowIslandRumourLabels.Value; if (ImGui.Checkbox("Show tables near atlas buttons", ref v)) s.ShowIslandRumourLabels.Value = v; }
+            { bool v = s.PreviewIslandMapsOnHover.Value; if (ImGui.Checkbox("Preview maps on boat hover", ref v)) s.PreviewIslandMapsOnHover.Value = v; }
+            ImGui.TextDisabled("Hover a boat to mark unvisited region maps in cyan and Grand Expeditions in gold, even with tables hidden.");
             DrawWaypointHotkeySelector(
                 "Toggle Rumours tables",
                 s.ToggleIslandRumourTablesHotkey,
