@@ -1986,7 +1986,7 @@ namespace AtlasBiomeHighlighter
             {
                 top = aboveTop;
             }
-            else if (belowTop + panelHeight <= _currentRenderDisplaySize.Y - IslandRumourViewportMargin)
+            else if (belowTop + panelHeight <= _atlasClipBottom - IslandRumourViewportMargin)
             {
                 top = belowTop;
             }

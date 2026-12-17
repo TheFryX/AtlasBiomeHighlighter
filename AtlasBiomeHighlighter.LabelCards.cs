@@ -1190,7 +1190,7 @@ namespace AtlasBiomeHighlighter
             return min.X >= ModernLabelViewportMargin &&
                    min.Y >= ModernLabelViewportMargin &&
                    max.X <= _currentRenderDisplaySize.X - ModernLabelViewportMargin &&
-                   max.Y <= _currentRenderDisplaySize.Y - ModernLabelViewportMargin;
+                   max.Y <= _atlasClipBottom - ModernLabelViewportMargin;
         }
 
         private Vector2 ClampModernLabelMin(Vector2 min, float width, float height)

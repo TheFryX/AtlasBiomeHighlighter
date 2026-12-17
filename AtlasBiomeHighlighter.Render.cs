@@ -61,7 +61,7 @@ namespace AtlasBiomeHighlighter
             _islandRumourRenderCandidates.Clear();
 
             UpdateAtlasClip();
-            if (_atlasClipRight <= _atlasClipLeft)
+            if (_atlasClipRight <= _atlasClipLeft || _atlasClipBottom <= 0)
                 return;
             if (!HasAtlasClip)
             {
@@ -70,7 +70,7 @@ namespace AtlasBiomeHighlighter
             }
 
             var drawList = ImGui.GetBackgroundDrawList();
-            drawList.PushClipRect(new Vector2(_atlasClipLeft, 0), new Vector2(_atlasClipRight, _currentRenderDisplaySize.Y), true);
+            drawList.PushClipRect(new Vector2(_atlasClipLeft, 0), new Vector2(_atlasClipRight, _atlasClipBottom), true);
             try
             {
                 RenderAtlasOverlays();
@@ -83,22 +83,50 @@ namespace AtlasBiomeHighlighter
 
         private float _atlasClipLeft;
         private float _atlasClipRight;
-        private bool HasAtlasClip => _atlasClipLeft > 0 || _atlasClipRight < _currentRenderDisplaySize.X;
+        private float _atlasClipBottom;
+        private bool HasSideClip => _atlasClipLeft > 0 || _atlasClipRight < _currentRenderDisplaySize.X;
+        private bool HasAtlasClip => HasSideClip || _atlasClipBottom < _currentRenderDisplaySize.Y;
 
         private bool InAtlasView(Vector2 point) =>
             point.X >= _atlasClipLeft && point.X < _atlasClipRight &&
-            point.Y >= 0 && point.Y < _currentRenderDisplaySize.Y;
+            point.Y >= 0 && point.Y < _atlasClipBottom;
 
         private void UpdateAtlasClip()
         {
             _atlasClipLeft = 0;
             _atlasClipRight = _currentRenderDisplaySize.X;
+            _atlasClipBottom = _currentRenderDisplaySize.Y;
             if (!Settings.RespectGamePanels.Value)
                 return;
 
             var ui = GameController?.IngameState?.IngameUi;
             if (ui == null)
                 return;
+
+            // Army management is a modal above the still-visible world map.
+            // Test it separately from LargePanels, which skips full-width containers.
+            try
+            {
+                if (ui.ConquerorsArmyWindow?.IsVisible == true)
+                {
+                    _atlasClipRight = 0;
+                    return;
+                }
+            }
+            catch { }
+
+            try
+            {
+                var army = ui.WorldMap?.Conquerors?.Army;
+                if (army?.IsVisible == true)
+                {
+                    ClipArmyBar(army);
+                    // The resource row sits above the troop slots and the banner.
+                    if (army.Resources is { IsVisible: true } resources)
+                        ClipArmyBar(resources);
+                }
+            }
+            catch { }
 
             // Either side may change while the atlas is open, independently of its graph.
             long worldMap = 0;
@@ -113,6 +141,15 @@ namespace AtlasBiomeHighlighter
                     ClipGamePanel(panel, 0, worldMap);
             }
             catch { }
+        }
+
+        private void ClipArmyBar(Element panel)
+        {
+            var rect = panel.GetClientRect();
+            // Ignore empty, offscreen and full-screen layout parents.
+            if (rect.Width > 0 && rect.Right > 0 && rect.Left < _currentRenderDisplaySize.X &&
+                rect.Height > 0 && rect.Top >= _currentRenderDisplaySize.Y * 0.5f && rect.Top < _currentRenderDisplaySize.Y)
+                _atlasClipBottom = Math.Min(_atlasClipBottom, MathF.Floor(rect.Top) - 4f);
         }
 
         private void ClipGamePanel(Element panel, int side, long worldMap)
@@ -1659,7 +1696,7 @@ namespace AtlasBiomeHighlighter
         private void RenderWaypointPanel()
         {
 
-            if (!_waypointPanelOpen || HasAtlasClip) return;
+            if (!_waypointPanelOpen || HasSideClip) return;
             if (!Settings.WaypointsEnabled.Value) return;
 
             
