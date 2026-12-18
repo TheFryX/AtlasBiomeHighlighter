@@ -19,6 +19,7 @@ namespace AtlasBiomeHighlighter
 
         private readonly Dictionary<(string text, int size), Vector2> _modernLabelMeasureCache = new();
         private readonly Dictionary<(string text, int size, int width), string> _modernLabelFittedCache = new();
+        private readonly Dictionary<(string text, int size, int width), string> _wrappedAreaBonuses = new();
         private readonly Dictionary<(int x, int y), ModernLabelPlacement> _modernLabelPlacementByCoord = new();
         private readonly Dictionary<(int x, int y), ModernLabelRevealState> _modernLabelRevealByCoord = new();
         private readonly List<ModernLabelCandidate> _modernLabelCandidates = new(256);
@@ -50,6 +51,7 @@ namespace AtlasBiomeHighlighter
                 bool mechanicWanted,
                 bool towerWanted,
                 string? highlightedTowerName,
+                ArmyNode army,
                 int priority,
                 bool important)
             {
@@ -64,6 +66,7 @@ namespace AtlasBiomeHighlighter
                 MechanicWanted = mechanicWanted;
                 TowerWanted = towerWanted;
                 HighlightedTowerName = highlightedTowerName;
+                Army = army;
                 Priority = priority;
                 Important = important;
             }
@@ -79,6 +82,7 @@ namespace AtlasBiomeHighlighter
             public bool MechanicWanted { get; }
             public bool TowerWanted { get; }
             public string? HighlightedTowerName { get; }
+            public ArmyNode Army { get; }
             public int Priority { get; }
             public bool Important { get; }
         }
@@ -120,6 +124,9 @@ namespace AtlasBiomeHighlighter
             BeginAtlasSignalPositionDebugFrame();
         }
 
+        private bool ShouldShowLabelDelirium(in NodeRenderInfo info) =>
+            Settings.ShowDeliriumStatus.Value && info.HasDelirium && !(Settings.HideLockedMaps.Value && info.Locked);
+
         private void QueueModernNodeLabel(
             NodeRenderInfo info,
             Vector2 center,
@@ -131,11 +138,14 @@ namespace AtlasBiomeHighlighter
             string preferredDisplayName,
             bool mechanicWanted,
             bool towerWanted,
-            string? highlightedTowerName)
+            string? highlightedTowerName,
+            ArmyNode army)
         {
             var sflags = info.SpecialFlags;
-            bool delirium = Settings.ShowDeliriumStatus.Value && info.HasDelirium;
+            bool delirium = ShouldShowLabelDelirium(info);
             bool special =
+                army != null ||
+                (Settings.ShowAreaBonuses.Value && info.Bonus.HasValue && !(Settings.HideLockedMaps.Value && info.Locked)) ||
                 delirium ||
                 mechanicWanted ||
                 towerWanted ||
@@ -148,7 +158,7 @@ namespace AtlasBiomeHighlighter
                            Utility.SpecialFlags.AreaContainsExpedition)) != 0;
 
             bool important = preferredWanted || special || (info.Unlocked && !info.Completed);
-            int priority = 0;
+            int priority = army == null ? 0 : _armyTarget == info.Coordinate ? 2000 : 350;
             if (preferredWanted) priority += 1000;
             if (delirium) priority += 850;
             if (special) priority += 700;
@@ -173,6 +183,7 @@ namespace AtlasBiomeHighlighter
                 mechanicWanted,
                 towerWanted,
                 highlightedTowerName,
+                army,
                 priority,
                 important));
         }
@@ -245,10 +256,15 @@ namespace AtlasBiomeHighlighter
                 candidate.PreferredWanted,
                 candidate.PreferredDisplayName,
                 out bool labelContainsMapName);
+            if (candidate.Army is { } army)
+            {
+                title = army.Kind == ArmyKind.Outpost ? army.Title : info.MapName ?? army.Name;
+                labelContainsMapName = army.Kind != ArmyKind.Outpost;
+            }
             if (string.IsNullOrWhiteSpace(title))
                 return;
 
-            string detail = BuildModernLabelDetail(candidate, labelContainsMapName, compact);
+            string detail = candidate.Army?.Tag ?? BuildModernLabelDetail(candidate, labelContainsMapName, compact);
             bool detailIsBiome = IsModernLabelBiomeDetail(candidate, detail, labelContainsMapName);
             var font = ImGui.GetFont();
             float uiFontSize = Math.Max(12f, ImGui.GetFontSize());
@@ -263,7 +279,7 @@ namespace AtlasBiomeHighlighter
             float detailFontSize = MathF.Round(Math.Clamp(titleFontSize * 0.92f, 13f, 19f));
             int titleSizeKey = Math.Max(1, (int)titleFontSize);
             int detailSizeKey = Math.Max(1, (int)detailFontSize);
-            bool showDelirium = Settings.ShowDeliriumStatus.Value && info.HasDelirium;
+            bool showDelirium = ShouldShowLabelDelirium(info);
             string deliriumText = showDelirium
                 ? info.DeliriumPercent > 0 ? $"DELI {info.DeliriumPercent}%" : "DELI"
                 : string.Empty;
@@ -289,6 +305,9 @@ namespace AtlasBiomeHighlighter
                 float maxDetailWidth = detailIsBiome
                     ? Math.Clamp(maxPanelWidth * 0.46f, 72f, 136f)
                     : Math.Clamp(maxPanelWidth * 0.40f, 48f, 112f);
+                if (candidate.Army != null)
+                    maxDetailWidth = Math.Min(Math.Max(48f, maxPanelWidth * (candidate.Army.Kind == ArmyKind.Outpost ? 0.60f : 0.48f)),
+                        Math.Max(32f, maxPanelWidth - leadingSpace - paddingRight - deliriumLayoutWidth - deliriumGap - detailGap - detailPaddingX * 2f - 54f));
                 detail = FitModernLabelText(font, detail, detailSizeKey, maxDetailWidth);
             }
 
@@ -304,12 +323,22 @@ namespace AtlasBiomeHighlighter
             title = FitModernLabelText(font, title, titleSizeKey, maxTitleWidth);
             Vector2 titleSize = MeasureModernLabelText(font, titleSizeKey, title);
             float titleLineHeight = Math.Max(titleFontSize, MeasureModernLabelText(font, titleSizeKey, "Ag").Y);
-            float panelHeight = MathF.Ceiling(titleLineHeight + paddingY * 2f);
+            float mainRowHeight = MathF.Ceiling(titleLineHeight + paddingY * 2f);
+            float panelHeight = mainRowHeight;
             float contentWidth = leadingSpace + titleSize.X + paddingRight;
             if (showDelirium)
                 contentWidth += deliriumLayoutWidth + deliriumGap;
             if (!string.IsNullOrEmpty(detail))
                 contentWidth += detailGap + detailLayoutWidth;
+            // Reserve the bonus row before collision and viewport checks.
+            string bonusText = string.Empty;
+            if (Settings.ShowAreaBonuses.Value && !(Settings.HideLockedMaps.Value && info.Locked) && info.Bonus is { } bonus)
+            {
+                bonusText = WrapAreaBonus(font, bonus.Text, detailSizeKey, maxPanelWidth - paddingRight * 2f);
+                var bonusSize = MeasureModernLabelText(font, detailSizeKey, bonusText);
+                contentWidth = Math.Max(contentWidth, bonusSize.X + paddingRight * 2f);
+                panelHeight += MathF.Ceiling(Math.Max(detailFontSize, bonusSize.Y) + paddingY);
+            }
             float panelWidth = Math.Clamp(MathF.Ceiling(contentWidth), 76f, maxPanelWidth);
 
             if (!TryPlaceModernLabel(
@@ -399,7 +428,7 @@ namespace AtlasBiomeHighlighter
                     globalOpacity);
                 Vector2 glyphCenter = new(
                     panelMin.X + 9f,
-                    panelMin.Y + panelHeight * 0.5f);
+                    panelMin.Y + mainRowHeight * 0.5f);
                 DrawAtlasSignalStatusGlyph(drawList, glyphCenter, info, statusColor);
             }
 
@@ -414,10 +443,10 @@ namespace AtlasBiomeHighlighter
                     panelMin.Y + 2f));
                 Vector2 deliriumChipMax = SnapTextPos(new Vector2(
                     deliriumChipMin.X + deliriumLayoutWidth,
-                    panelMax.Y - 2f));
+                    panelMin.Y + mainRowHeight - 2f));
                 Vector2 deliriumTextPos = SnapTextPos(new Vector2(
                     deliriumChipMin.X + deliriumPaddingX,
-                    panelMin.Y + (panelHeight - deliriumTextSize.Y) * 0.5f));
+                    panelMin.Y + (mainRowHeight - deliriumTextSize.Y) * 0.5f));
                 Color deliriumFill = Utility.WithOpacity(
                     BlendModernLabelColor(Settings.ModernLabelBackgroundColor.Value, rawDeliriumAccent, 0.42f),
                     Math.Max(globalOpacity, 0.90f));
@@ -483,7 +512,7 @@ namespace AtlasBiomeHighlighter
 
             Vector2 titlePos = SnapTextPos(new Vector2(
                 panelMin.X + leadingSpace + deliriumLayoutWidth + deliriumGap,
-                panelMin.Y + (panelHeight - titleSize.Y) * 0.5f));
+                panelMin.Y + (mainRowHeight - titleSize.Y) * 0.5f));
             DrawModernLabelText(
                 drawList,
                 font,
@@ -493,6 +522,13 @@ namespace AtlasBiomeHighlighter
                 title,
                 adaptiveOutline: needsAdaptiveOutline);
 
+            if (bonusText.Length != 0 && info.Bonus is { } areaBonus)
+            {
+                var bonusPos = SnapTextPos(new Vector2(panelMin.X + paddingRight, panelMin.Y + mainRowHeight));
+                var tint = areaBonus.Cleansed ? Color.FromArgb(146, 226, 255) : Color.FromArgb(255, 155, 141);
+                DrawModernLabelText(drawList, font, detailFontSize, bonusPos, Utility.WithOpacity(tint, textOpacity),
+                    bonusText, adaptiveOutline: Settings.ModernLabelAdaptiveTextContrast.Value);
+            }
             float underlineStart = titlePos.X;
             float underlineEnd = Math.Min(
                 panelMax.X - paddingRight,
@@ -509,9 +545,9 @@ namespace AtlasBiomeHighlighter
                 Vector2 detailSize = MeasureModernLabelText(font, detailSizeKey, detail);
                 Vector2 detailPos = SnapTextPos(new Vector2(
                     panelMax.X - paddingRight - detailPaddingX - detailSize.X,
-                    panelMin.Y + (panelHeight - detailSize.Y) * 0.5f));
+                    panelMin.Y + (mainRowHeight - detailSize.Y) * 0.5f));
 
-                Color rawTagAccent = detailIsBiome
+                Color rawTagAccent = candidate.Army != null ? ArmyColor(candidate.Army) : detailIsBiome
                     ? candidate.BiomeColor
                     : GetModernLabelDetailColor(candidate, detail);
                 Color tagAccent = Settings.ModernLabelAdaptiveTextContrast.Value
@@ -522,7 +558,7 @@ namespace AtlasBiomeHighlighter
                     panelMin.Y + 2f));
                 Vector2 chipMax = SnapTextPos(new Vector2(
                     detailPos.X + detailSize.X + detailPaddingX,
-                    panelMax.Y - 2f));
+                    panelMin.Y + mainRowHeight - 2f));
 
                 Color chipFill = Utility.WithOpacity(
                     BlendModernLabelColor(Settings.ModernLabelBackgroundColor.Value, tagAccent, detailIsBiome ? 0.30f : 0.24f),
@@ -537,7 +573,7 @@ namespace AtlasBiomeHighlighter
                 float dividerX = chipMin.X - detailGap * 0.5f;
                 drawList.AddLine(
                     SnapTextPos(new Vector2(dividerX, panelMin.Y + 4f)),
-                    SnapTextPos(new Vector2(dividerX, panelMax.Y - 4f)),
+                    SnapTextPos(new Vector2(dividerX, panelMin.Y + mainRowHeight - 4f)),
                     GetCachedImGuiColor(mutedRailColor),
                     1f);
                 drawList.AddRectFilled(
@@ -917,6 +953,7 @@ namespace AtlasBiomeHighlighter
 
         private Color GetModernLabelSignalAccent(ModernLabelCandidate candidate)
         {
+            if (candidate.Army != null) return ArmyColor(candidate.Army);
             if (!Settings.ModernLabelPrioritySignalColors.Value)
                 return candidate.BiomeColor;
 
@@ -1277,6 +1314,43 @@ namespace AtlasBiomeHighlighter
                 _modernLabelMeasureCache.Clear();
             _modernLabelMeasureCache[key] = size;
             return size;
+        }
+
+        // Measure the full wrapped text before collision checks, including every percentage.
+        private string WrapAreaBonus(ImFontPtr font, string text, int size, float available)
+        {
+            int width = (int)MathF.Floor(available);
+            if (MeasureModernLabelText(font, size, text).X <= width) return text;
+            var key = (text, size, width);
+            if (_wrappedAreaBonuses.TryGetValue(key, out var cached)) return cached;
+
+            string wrapped = WrapBonusWords(text, line => MeasureModernLabelText(font, size, line).X <= width);
+            if (_wrappedAreaBonuses.Count >= ModernLabelFittedCacheMaxEntries) _wrappedAreaBonuses.Clear();
+            _wrappedAreaBonuses[key] = wrapped;
+            return wrapped;
+        }
+
+        private static string WrapBonusWords(string text, Func<string, bool> fits)
+        {
+            const string separator = "  |  ";
+            int split = text.IndexOf(separator, StringComparison.Ordinal);
+            if (split > 0 && fits(text[(split + separator.Length)..]))
+                return text[..split] + "\n" + text[(split + separator.Length)..];
+
+            var lines = new List<string>();
+            string line = "";
+            foreach (var word in text.Replace(separator, " ").Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                string next = line.Length == 0 ? word : line + " " + word;
+                if (line.Length > 0 && !fits(next))
+                {
+                    lines.Add(line);
+                    line = word;
+                }
+                else line = next;
+            }
+            lines.Add(line);
+            return string.Join("\n", lines);
         }
 
         private string FitModernLabelText(ImFontPtr font, string text, int fontSize, float maxWidth)

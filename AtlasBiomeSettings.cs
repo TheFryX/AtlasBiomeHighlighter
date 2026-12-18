@@ -75,6 +75,19 @@ namespace AtlasBiomeHighlighter
         public RangeNode<int> NodeRadius { get; set; } = new(20, 4, 40);
         public RangeNode<int> RingThickness { get; set; } = new(3, 1, 12);
         public RangeNode<float> Opacity { get; set; } = new(0.8f, 0.05f, 1.0f);
+        public ToggleNode HighlightCastles { get; set; } = new(false);
+        public ToggleNode HighlightCastleGuards { get; set; } = new(false);
+        public ToggleNode HighlightConquerorBonuses { get; set; } = new(false);
+        public ToggleNode HighlightOutposts { get; set; } = new(false);
+        public RangeNode<int> OutpostMaxSteps { get; set; } = new(0, 0, 7);
+        public RangeNode<int> OutpostMinPower { get; set; } = new(0, 0, 50);
+        public RangeNode<int> OutpostMaxCost { get; set; } = new(0, 0, 1500);
+        public ColorNode CastleColor { get; set; } = new(Color.FromArgb(255, 201, 60));
+        public ColorNode CastleGuardColor { get; set; } = new(Color.FromArgb(255, 78, 35));
+        public ColorNode ConquerorBonusColor { get; set; } = new(Color.FromArgb(242, 125, 45));
+        public ColorNode OutpostColor { get; set; } = new(Color.FromArgb(72, 245, 163));
+        public ColorNode LockedOutpostColor { get; set; } = new(Color.FromArgb(97, 184, 255));
+
         public ToggleNode ShowLabels { get; set; } = new(true);
         public ToggleNode RespectGamePanels { get; set; } = new(true);
         public ToggleNode DebugMode { get; set; } = new(false);
@@ -108,6 +121,7 @@ namespace AtlasBiomeHighlighter
         public ColorNode DeadlyBossRingColor { get; set; } = new(Color.FromArgb(220, 60, 60));
         public ToggleNode HighlightCorruptedNexus { get; set; } = new(true);
         public ColorNode CorruptedNexusRingColor { get; set; } = new(Color.FromArgb(160, 32, 240));
+        public ToggleNode ShowAreaBonuses { get; set; } = new(true);
         public ToggleNode HighlightCleansed { get; set; } = new(true);
         public ColorNode CleansedRingColor { get; set; } = new(Color.FromArgb(255, 255, 255));
         public ToggleNode HighlightUniqueMaps { get; set; } = new(true);

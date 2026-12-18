@@ -114,7 +114,8 @@ namespace AtlasBiomeHighlighter
                 string[] mechanicNames,
                 string[] mechanicTokens,
                 bool hasDelirium,
-                int deliriumPercent)
+                int deliriumPercent,
+                AreaBonus? bonus)
             {
                 Node = node;
                 Coordinate = coordinate;
@@ -134,6 +135,7 @@ namespace AtlasBiomeHighlighter
                 MechanicTokens = mechanicTokens ?? Array.Empty<string>();
                 HasDelirium = hasDelirium;
                 DeliriumPercent = deliriumPercent;
+                Bonus = bonus;
             }
 
             public AtlasNodeDescription Node { get; }
@@ -154,6 +156,7 @@ namespace AtlasBiomeHighlighter
             public string[] MechanicTokens { get; }
             public bool HasDelirium { get; }
             public int DeliriumPercent { get; }
+            public AreaBonus? Bonus { get; }
         }
 
         
@@ -371,7 +374,9 @@ namespace AtlasBiomeHighlighter
                 mechanicArray,
                 mechanicTokenArray,
                 hasDelirium,
-                deliriumPercent);
+                deliriumPercent,
+                Settings.ShowAreaBonuses.Value && Settings.ShowLabels.Value
+                    ? ReadAreaBonus(nd, (c.X, c.Y)) : null);
         }
 
         private const int MechanicRefreshMs = 500;

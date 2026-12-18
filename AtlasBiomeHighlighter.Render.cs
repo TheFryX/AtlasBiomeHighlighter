@@ -273,17 +273,19 @@ namespace AtlasBiomeHighlighter
                 
                 if (Settings.HideCompletedMaps.Value && info.Completed) continue;
                 if (Settings.HideAttemptedMaps.Value && info.Attempted) continue;
-                if (Settings.HideLockedMaps.Value && info.Locked) continue;
+                var army = ArmyHighlight(info.Coordinate);
+                bool armyOnly = Settings.HideLockedMaps.Value && info.Locked;
+                if (armyOnly && army == null) continue;
 
                 var biome = info.Biome;
 
                 
-                bool biomeVisible = biome != Biome.Unknown && Settings.Visible.TryGetValue(biome, out var on) && on.Value;
-                var sflags = info.SpecialFlags;
+                bool biomeVisible = !armyOnly && biome != Biome.Unknown && Settings.Visible.TryGetValue(biome, out var on) && on.Value;
+                var sflags = armyOnly ? default : info.SpecialFlags;
                 var mechanicNames = info.MechanicNames;
-                bool mechanicWanted = anyMechanicHighlightsEnabled && IsAnyMechanicHighlightEnabled(mechanicNames);
+                bool mechanicWanted = !armyOnly && anyMechanicHighlightsEnabled && IsAnyMechanicHighlightEnabled(mechanicNames);
                 string? highlightedTowerName = null;
-                bool towerWanted = anyTowerHighlightsEnabled && TryGetHighlightedTowerName(info.Node, out highlightedTowerName);
+                bool towerWanted = !armyOnly && anyTowerHighlightsEnabled && TryGetHighlightedTowerName(info.Node, out highlightedTowerName);
                 bool standardSpecialWanted =
                     mechanicWanted ||
                     towerWanted ||
@@ -294,15 +296,16 @@ namespace AtlasBiomeHighlighter
                     ((sflags & Utility.SpecialFlags.Cleansed) != 0 && Settings.HighlightCleansed.Value) ||
                     ((sflags & Utility.SpecialFlags.AreaContainsAbyss) != 0 && Settings.HighlightAreaContainsAbyss.Value) ||
                     ((sflags & Utility.SpecialFlags.AreaContainsExpedition) != 0 && Settings.HighlightAreaContainsExpedition.Value);
-                bool deliriumWanted = Settings.ModernLabelCards.Value &&
+                bool deliriumWanted = !armyOnly && Settings.ModernLabelCards.Value &&
                                       Settings.ShowDeliriumStatus.Value &&
                                       info.HasDelirium;
-                bool specialWanted = standardSpecialWanted || deliriumWanted;
+                bool bonusWanted = !armyOnly && Settings.ShowLabels.Value && Settings.ShowAreaBonuses.Value && info.Bonus.HasValue;
+                bool specialWanted = standardSpecialWanted || deliriumWanted || army != null || bonusWanted;
 
                 
                 bool preferredWanted = false;
                 string? preferredMatchedToken = null;
-                if (Settings.HighlightPreferredMaps.Value)
+                if (!armyOnly && Settings.HighlightPreferredMaps.Value)
                 {
                     
                     
@@ -407,6 +410,12 @@ namespace AtlasBiomeHighlighter
                 if (drawBaseRing)
                     DrawCircleFast(center, radius, ringColor, thickness, NodeCircleSegments);
 
+                if (renderOverlay && army != null)
+                {
+                    var color = Utility.WithOpacity(ArmyColor(army), Settings.Opacity.Value * Settings.SpecialAlphaMultiplier.Value);
+                    DrawCircleFast(center, radius + (++extra) * 2, color, Settings.SpecialRingThickness.Value, NodeCircleSegments);
+                }
+
                 if (renderOverlay && deliriumWanted)
                 {
                     var c = Utility.WithOpacity(
@@ -493,7 +502,8 @@ namespace AtlasBiomeHighlighter
                             preferredDisplayName,
                             mechanicWanted,
                             towerWanted,
-                            highlightedTowerName);
+                            highlightedTowerName,
+                            army);
                     }
                     else
                     {
@@ -501,7 +511,12 @@ namespace AtlasBiomeHighlighter
                         bool labelContainsMapName = false;
                         bool hasMapName = !string.IsNullOrWhiteSpace(info.MapName);
 
-                        if (biomeVisible && hasMapName)
+                        if (armyOnly)
+                        {
+                            text = army.Kind == ArmyKind.Outpost ? string.Empty : info.MapName ?? army.Name;
+                            labelContainsMapName = army.Kind != ArmyKind.Outpost;
+                        }
+                        else if (biomeVisible && hasMapName)
                         {
                         
                         
@@ -552,7 +567,7 @@ namespace AtlasBiomeHighlighter
                     
                     
 
-                        if (Settings.ShowSpecialTag.Value)
+                        if (!armyOnly && Settings.ShowSpecialTag.Value)
                         {
                             if ((sflags & Utility.SpecialFlags.DeadlyBoss) != 0) text += " [Deadly]";
                             if ((sflags & Utility.SpecialFlags.MomentofZen) != 0) text += " [Moment Of Zen]";
@@ -571,15 +586,19 @@ namespace AtlasBiomeHighlighter
                         }
 
 
+                        if (army != null)
+                            text += army.Kind == ArmyKind.Outpost ? $"  [{army.Summary}]" : $"  [{army.Tag}]";
+
+                        if (bonusWanted) text += $"  [{info.Bonus.Value.Text}]";
                         var size = MeasureTextCached(text);
                         var offsetY = labelContainsMapName ? Settings.MapNameOffsetY.Value : Settings.LabelOffset.Value;
                         var pos = new Vector2(center.X - size.X / 2f, center.Y - (radius + offsetY));
 
                     
-                        var textColor = Settings.LabelUseBiomeColor.Value ? ringColor : Settings.LabelTextColor.Value;
+                        var textColor = armyOnly ? ArmyColor(army) : Settings.LabelUseBiomeColor.Value ? ringColor : Settings.LabelTextColor.Value;
 
                     
-                        if (labelContainsMapName && !(info.Visited || info.Unlocked))
+                        if (!armyOnly && labelContainsMapName && !(info.Visited || info.Unlocked))
                         {
                             textColor = System.Drawing.Color.FromArgb(
                                 textColor.A,
@@ -633,6 +652,7 @@ namespace AtlasBiomeHighlighter
                 using (ProfileScope("Render preferred guides"))
                 {
                     RenderPreferredGuides();
+                    RenderArmyGuide();
                 }
             }
             catch {  }

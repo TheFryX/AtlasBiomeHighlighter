@@ -686,6 +686,8 @@ namespace AtlasBiomeHighlighter
 
         private void ResetAtlasCache()
         {
+            ResetArmyNodes();
+            ResetAreaBonuses();
             _atlasNodes = Array.Empty<AtlasNodeDescription>();
             ResetVisibleCacheBuild();
             _visibleNodes.Clear();
@@ -934,6 +936,7 @@ namespace AtlasBiomeHighlighter
                 if (graphChanged)
                 {
                     _recentAtlasInfo.Clear();
+                    _areaBonuses.Clear();
                     _motionAnchor = null;
                     _atlasNodes = descriptions.ToArray();
                     _nodeMechanics.Clear();
@@ -945,6 +948,8 @@ namespace AtlasBiomeHighlighter
                 }
             }
 
+            UpdateAreaBonusProgress(graphChanged);
+            UpdateArmyNodes(graphChanged);
             HandleHotkeys();
 
             if (Settings.HighlightPreferredMaps.Value)

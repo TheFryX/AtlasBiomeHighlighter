@@ -1205,7 +1205,9 @@ namespace AtlasBiomeHighlighter
 	            }
 	            if ((sflags & SpecialFlags.Cleansed) != 0)
 	            {
-	                name = "Cleansed";
+	                try { name = nd.Element?.Area?.Name; }
+                    catch { name = null; }
+                    if (string.IsNullOrWhiteSpace(name)) name = "Cleansed";
 	                return true;
 	            }
 

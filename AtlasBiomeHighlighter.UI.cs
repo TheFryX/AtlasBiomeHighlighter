@@ -26,6 +26,7 @@ namespace AtlasBiomeHighlighter
             var s = Settings;
 
             DrawGeneralSettings(s);
+            DrawConquerorsSettings(s);
             DrawRenderingSettings(s);
             DrawLabelSettings(s);
             DrawBiomeSettings(s);
@@ -39,6 +40,138 @@ namespace AtlasBiomeHighlighter
             // Keep the shared hotkey capture popup alive regardless of which
             // settings section initiated the capture.
             DrawWaypointHotkeyCapturePopup();
+        }
+
+        private void DrawConquerorsSettings(AtlasBiomeSettings s)
+        {
+            if (!ImGui.CollapsingHeader("Conquerors | Castles & Recruitment")) return;
+            ImGui.Indent();
+            DrawHighlightRow("Castles", s.HighlightCastles.Value, v => { s.HighlightCastles.Value = v; _armyRefresh = true; },
+                "ArmyCastle", s.CastleColor.Value, c => s.CastleColor.Value = c);
+            DrawHighlightRow("Castle guards", s.HighlightCastleGuards.Value, v => { s.HighlightCastleGuards.Value = v; _armyRefresh = true; },
+                "ArmyGuard", s.CastleGuardColor.Value, c => s.CastleGuardColor.Value = c);
+            DrawHighlightRow("Conqueror bonus maps", s.HighlightConquerorBonuses.Value, v => { s.HighlightConquerorBonuses.Value = v; _armyRefresh = true; },
+                "ArmyBonus", s.ConquerorBonusColor.Value, c => s.ConquerorBonusColor.Value = c);
+            DrawHighlightRow("Recruitment outposts", s.HighlightOutposts.Value, v => { s.HighlightOutposts.Value = v; _armyRefresh = true; },
+                "ArmyOutpost", s.OutpostColor.Value, c => s.OutpostColor.Value = c);
+            if (s.HighlightOutposts.Value)
+            {
+                ImGui.Indent();
+                ImGui.TextDisabled("x214 = units left    P8 = power per unit    200g = gold per unit");
+                int steps = s.OutpostMaxSteps.Value;
+                if (ImGui.SliderInt("Extra steps", ref steps, 0, AllOutposts,
+                    steps == 0 ? "Unlocked only" : steps == AllOutposts ? "All" : "%d"))
+                    s.OutpostMaxSteps.Value = steps;
+                ImGui.TextDisabled("Estimated from unlocked nodes along known connections. All includes unknown routes.");
+                int power = s.OutpostMinPower.Value;
+                if (ImGui.SliderInt("Minimum unit power", ref power, 0, s.OutpostMinPower.Max))
+                    s.OutpostMinPower.Value = power;
+                int cost = s.OutpostMaxCost.Value;
+                if (ImGui.SliderInt("Max gold per unit", ref cost, 0, s.OutpostMaxCost.Max, cost == 0 ? "No limit" : "%d"))
+                    s.OutpostMaxCost.Value = cost;
+                DrawColorEdit("Locked outposts", s.LockedOutpostColor.Value, c => s.LockedOutpostColor.Value = c, false);
+                ImGui.Unindent();
+            }
+            if (ArmyEnabled)
+            {
+                if (s.HideLockedMaps.Value)
+                    ImGui.TextDisabled("Hide locked maps keeps selected Conquerors targets visible.");
+                if (_atlasHiddenSinceMs != 0 || _atlasNodes.Length == 0)
+                    ImGui.TextDisabled("Open the Atlas to see matching nodes.");
+                else
+                    DrawArmyTargets(s);
+            }
+            ImGui.Unindent();
+        }
+
+        private string _armySearch = string.Empty;
+        private string[] _armyTerms = Array.Empty<string>();
+        private readonly List<ArmyNode> _armyMatches = new();
+
+        private static string ArmyGroupName(ArmyKind kind) => kind switch
+        {
+            ArmyKind.Castle => "Castles",
+            ArmyKind.Guards => "Castle guards",
+            ArmyKind.Bonus => "Conqueror bonus maps",
+            ArmyKind.Outpost => "Recruitment outposts",
+            _ => string.Empty
+        };
+
+        private static bool MatchesArmySearch(ArmyNode node, string[] terms)
+        {
+            foreach (string term in terms)
+                if (!node.Summary.Contains(term, StringComparison.OrdinalIgnoreCase) &&
+                    !ArmyGroupName(node.Kind).Contains(term, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            return true;
+        }
+
+        private void DrawArmyTargets(AtlasBiomeSettings s)
+        {
+            ImGui.Separator();
+            ImGui.SetNextItemWidth(Math.Clamp(ImGui.GetContentRegionAvail().X - 135f, 90f, 320f));
+            bool changed = ImGui.InputText("Search##Army", ref _armySearch, 128);
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Clear##ArmySearch"))
+            {
+                _armySearch = string.Empty;
+                changed = true;
+            }
+            if (changed)
+                _armyTerms = _armySearch.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+
+            _armyMatches.Clear();
+            int available = 0;
+            foreach (var node in _armyList)
+            {
+                if (!MatchesArmyFilters(node, s)) continue;
+                available++;
+                if (MatchesArmySearch(node, _armyTerms)) _armyMatches.Add(node);
+            }
+
+            ImGui.TextDisabled($"Targets {_armyMatches.Count}/{available}    Select a row to toggle its guide.");
+            if (_armyTarget.HasValue)
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton("Clear guide##Army")) _armyTarget = null;
+            }
+
+            bool open = ImGui.BeginChild("##ArmyTargets", new Vector2(0, ImGui.GetTextLineHeightWithSpacing() * 12),
+                ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar);
+            if (open)
+            {
+                if (changed) ImGui.SetScrollY(0f);
+                if (_armyMatches.Count == 0)
+                    ImGui.TextDisabled(_armyCursor >= 0 && available == 0 ? "Scanning..." :
+                        available == 0 ? "No targets match the selected filters." : "No results. Try a name, Ready, P8 or 200g.");
+
+                // The scan sorts by kind. Keep that order and only expand matches when searching.
+                for (int first = 0; first < _armyMatches.Count;)
+                {
+                    var kind = _armyMatches[first].Kind;
+                    int end = first + 1;
+                    while (end < _armyMatches.Count && _armyMatches[end].Kind == kind) end++;
+                    string heading = $"{ArmyGroupName(kind)} ({end - first})";
+                    if (_armyTerms.Length != 0)
+                        ImGui.TextUnformatted(heading);
+                    else if (!ImGui.CollapsingHeader($"{heading}###ArmyGroup{kind}", ImGuiTreeNodeFlags.DefaultOpen))
+                    {
+                        first = end;
+                        continue;
+                    }
+                    for (; first < end; first++)
+                    {
+                        var node = _armyMatches[first];
+                        bool selected = _armyTarget == node.Coord;
+                        var color = ArmyColor(node);
+                        ImGui.TextColored(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, 1f), "*");
+                        ImGui.SameLine();
+                        if (ImGui.Selectable($"{node.Summary}   {node.Coord}###Army{node.Coord}", selected))
+                            _armyTarget = selected ? null : node.Coord;
+                    }
+                }
+            }
+            ImGui.EndChild();
         }
 
         private void DrawGeneralSettings(AtlasBiomeSettings s)
@@ -638,6 +771,9 @@ namespace AtlasBiomeHighlighter
             DrawHighlightRow("Moment of Zen / Merchant", s.HighlightMomentofZen.Value, v => s.HighlightMomentofZen.Value = v, "MomentofZen", s.MomentofZenRingColor.Value, c => s.MomentofZenRingColor.Value = c);
             DrawHighlightRow("Corrupted Nexus", s.HighlightCorruptedNexus.Value, v => s.HighlightCorruptedNexus.Value = v, "CorruptedNexus", s.CorruptedNexusRingColor.Value, c => s.CorruptedNexusRingColor.Value = c);
             DrawHighlightRow("Cleansed", s.HighlightCleansed.Value, v => s.HighlightCleansed.Value = v, "Cleansed", s.CleansedRingColor.Value, c => s.CleansedRingColor.Value = c);
+            { bool v = s.ShowAreaBonuses.Value; if (ImGui.Checkbox("Cleansed & Corrupted bonuses", ref v)) s.ShowAreaBonuses.Value = v; }
+            if (s.ShowAreaBonuses.Value)
+                ImGui.TextDisabled("Estimates from this game build. Compare with the map tooltip after updates.");
             DrawHighlightRow("Unique maps", s.HighlightUniqueMaps.Value, v => s.HighlightUniqueMaps.Value = v, "UniqueMap", s.UniqueMapRingColor.Value, c => s.UniqueMapRingColor.Value = c);
             DrawHighlightRow("Area contains Abysses", s.HighlightAreaContainsAbyss.Value, v => s.HighlightAreaContainsAbyss.Value = v, "AreaContainsAbyss", s.AreaContainsAbyssRingColor.Value, c => s.AreaContainsAbyssRingColor.Value = c);
             DrawHighlightRow("Area contains Expedition", s.HighlightAreaContainsExpedition.Value, v => s.HighlightAreaContainsExpedition.Value = v, "AreaContainsExpedition", s.AreaContainsExpeditionRingColor.Value, c => s.AreaContainsExpeditionRingColor.Value = c);
