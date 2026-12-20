@@ -125,7 +125,7 @@ namespace AtlasBiomeHighlighter
         }
 
         private bool ShouldShowLabelDelirium(in NodeRenderInfo info) =>
-            Settings.ShowDeliriumStatus.Value && info.HasDelirium && !(Settings.HideLockedMaps.Value && info.Locked);
+            !ResetOnly && Settings.ShowDeliriumStatus.Value && info.HasDelirium && !(Settings.HideLockedMaps.Value && info.Locked);
 
         private void QueueModernNodeLabel(
             NodeRenderInfo info,
@@ -231,6 +231,9 @@ namespace AtlasBiomeHighlighter
                 return false;
             }
 
+            if (_partialZoomFrames > 0 && _modernLabelCompact.HasValue)
+                return _modernLabelCompact.Value;
+
             try
             {
                 float scale = _atlasPanel.Scale;
@@ -306,7 +309,7 @@ namespace AtlasBiomeHighlighter
                     ? Math.Clamp(maxPanelWidth * 0.46f, 72f, 136f)
                     : Math.Clamp(maxPanelWidth * 0.40f, 48f, 112f);
                 if (candidate.Army != null)
-                    maxDetailWidth = Math.Min(Math.Max(48f, maxPanelWidth * (candidate.Army.Kind == ArmyKind.Outpost ? 0.60f : 0.48f)),
+                    maxDetailWidth = Math.Min(Math.Max(48f, maxPanelWidth * (candidate.Army.Kind is ArmyKind.Outpost or ArmyKind.Burning ? 0.72f : 0.48f)),
                         Math.Max(32f, maxPanelWidth - leadingSpace - paddingRight - deliriumLayoutWidth - deliriumGap - detailGap - detailPaddingX * 2f - 54f));
                 detail = FitModernLabelText(font, detail, detailSizeKey, maxDetailWidth);
             }
@@ -332,7 +335,7 @@ namespace AtlasBiomeHighlighter
                 contentWidth += detailGap + detailLayoutWidth;
             // Reserve the bonus row before collision and viewport checks.
             string bonusText = string.Empty;
-            if (Settings.ShowAreaBonuses.Value && !(Settings.HideLockedMaps.Value && info.Locked) && info.Bonus is { } bonus)
+            if (!ResetOnly && Settings.ShowAreaBonuses.Value && !(Settings.HideLockedMaps.Value && info.Locked) && info.Bonus is { } bonus)
             {
                 bonusText = WrapAreaBonus(font, bonus.Text, detailSizeKey, maxPanelWidth - paddingRight * 2f);
                 var bonusSize = MeasureModernLabelText(font, detailSizeKey, bonusText);

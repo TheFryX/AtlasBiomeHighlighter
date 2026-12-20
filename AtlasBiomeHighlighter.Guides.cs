@@ -631,10 +631,10 @@ namespace AtlasBiomeHighlighter
             }
         }
 
-        private bool DrawPreferredGuideArrow(Vector2 origin, Vector2 pos, System.Drawing.Color color, int thickness, int arrowSize)
+        private bool DrawPreferredGuideArrow(Vector2 origin, Vector2 pos, System.Drawing.Color color, int thickness, int arrowSize, bool respectOffscreenSetting = true)
         {
             bool onScreen = pos.X > 0 && pos.X < BorderX && pos.Y > 0 && pos.Y < BorderY;
-            if (Settings.PreferredGuideOnlyOffscreen.Value && onScreen)
+            if (respectOffscreenSetting && Settings.PreferredGuideOnlyOffscreen.Value && onScreen)
                 return false;
 
             var dir = pos - origin;

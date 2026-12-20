@@ -22,9 +22,9 @@ namespace AtlasBiomeHighlighter
         private bool _visibleCacheBuildInProgress;
         private bool _skippedEmptyVisiblePass;
         private const int VisibleCacheBuildBudgetPerTick = 96;
-        private const double VisibleCacheBuildTimeBudgetMs = 2.25;
+        private const double VisibleCacheBuildTimeBudgetMs = 1.75;
         private const int VisibleCacheLowLatencyBuildBudgetPerTick = 512;
-        private const double VisibleCacheLowLatencyTimeBudgetMs = 4.0;
+        private const double VisibleCacheLowLatencyTimeBudgetMs = 1.75;
 
         private readonly Dictionary<(int x, int y), DeliriumStatusCacheEntry> _deliriumStatusByCoordinate = new(1024);
         private const int DeliriumStatusRefreshMs = 5_000;
@@ -115,6 +115,7 @@ namespace AtlasBiomeHighlighter
                 string[] mechanicTokens,
                 bool hasDelirium,
                 int deliriumPercent,
+                string? towerName,
                 AreaBonus? bonus)
             {
                 Node = node;
@@ -135,6 +136,7 @@ namespace AtlasBiomeHighlighter
                 MechanicTokens = mechanicTokens ?? Array.Empty<string>();
                 HasDelirium = hasDelirium;
                 DeliriumPercent = deliriumPercent;
+                TowerName = towerName;
                 Bonus = bonus;
             }
 
@@ -156,6 +158,7 @@ namespace AtlasBiomeHighlighter
             public string[] MechanicTokens { get; }
             public bool HasDelirium { get; }
             public int DeliriumPercent { get; }
+            public string? TowerName { get; }
             public AreaBonus? Bonus { get; }
         }
 
@@ -172,7 +175,7 @@ namespace AtlasBiomeHighlighter
         private Vector2 _preloadAhead;
         private readonly Dictionary<AtlasNodeDescription, CachedAtlasInfo> _recentAtlasInfo =
             new(512, ReferenceEqualityComparer.Instance);
-        private readonly record struct CachedAtlasInfo(NodeRenderInfo Info, long ReadAtMs, bool Mechanics, bool Delirium);
+        private readonly record struct CachedAtlasInfo(NodeRenderInfo Info, long ReadAtMs, bool Mechanics, bool Delirium, bool Bonuses, bool Towers);
 
         private bool TrackAtlasMotion(long now)
         {
@@ -236,7 +239,7 @@ namespace AtlasBiomeHighlighter
             double timeBudgetMs = lowLatencyLabels
                 ? VisibleCacheLowLatencyTimeBudgetMs
                 : VisibleCacheBuildTimeBudgetMs;
-            const int timeSliceMask = 15;
+            const int timeSliceMask = 3;
             bool needMechanicInfo =
                 HasAnyMechanicHighlightEnabled() ||
                 (Settings.HighlightPreferredMaps.Value && _preferredMechanicTokensExact.Count != 0);
@@ -244,6 +247,8 @@ namespace AtlasBiomeHighlighter
             long now = Environment.TickCount64;
             bool moving = now < _movingUntil;
             bool needDelirium = Settings.ModernLabelCards.Value && Settings.ShowDeliriumStatus.Value;
+            bool needBonus = Settings.ShowAreaBonuses.Value && Settings.ShowLabels.Value;
+            bool needTowers = HasAnyTowerHighlightEnabled();
             long buildStartTimestamp = Stopwatch.GetTimestamp();
             int processed = 0;
             int i = _visibleCacheBuildIndex;
@@ -254,25 +259,29 @@ namespace AtlasBiomeHighlighter
                 i++;
                 processed++;
 
+                bool readMetadata = false;
                 if (IsInVisibleCacheRange(nd, lowLatencyLabels))
                 {
-                    // Reuse metadata only while panning. Coordinates for drawing
-                    // always come from the live element, never a previous frame.
-                    if (moving && _recentAtlasInfo.TryGetValue(nd, out var cached) &&
-                        now - cached.ReadAtMs < 350 && cached.Mechanics == needMechanicInfo &&
-                        cached.Delirium == needDelirium)
+                    // Positions stay live. The graph and quest progress invalidate
+                    // metadata separately. Retry incomplete map names on the next pass.
+                    if (_recentAtlasInfo.TryGetValue(nd, out var cached) &&
+                        now - cached.ReadAtMs < (moving ? 1500 : 500) &&
+                        cached.Mechanics == needMechanicInfo && cached.Delirium == needDelirium &&
+                        cached.Bonuses == needBonus && cached.Towers == needTowers &&
+                        !string.IsNullOrEmpty(cached.Info.MapName))
                     {
-                        StageVisibleNode(cached.Info, true);
+                        StageVisibleNode(cached.Info, moving);
                     }
                     else
                     {
-                        var info = ReadVisibleNode(nd, needMechanicInfo, needDelirium);
-                        _recentAtlasInfo[nd] = new CachedAtlasInfo(info, now, needMechanicInfo, needDelirium);
+                        readMetadata = true;
+                        var info = ReadVisibleNode(nd, needMechanicInfo, needDelirium, needTowers);
+                        _recentAtlasInfo[nd] = new CachedAtlasInfo(info, now, needMechanicInfo, needDelirium, needBonus, needTowers);
                         StageVisibleNode(info, moving);
                     }
                 }
 
-                if ((processed & timeSliceMask) == 0 &&
+                if ((readMetadata || (processed & timeSliceMask) == 0) &&
                     Stopwatch.GetElapsedTime(buildStartTimestamp).TotalMilliseconds >= timeBudgetMs)
                     break;
             }
@@ -311,7 +320,7 @@ namespace AtlasBiomeHighlighter
             }
         }
 
-        private NodeRenderInfo ReadVisibleNode(AtlasNodeDescription nd, bool needMechanicInfo, bool needDelirium)
+        private NodeRenderInfo ReadVisibleNode(AtlasNodeDescription nd, bool needMechanicInfo, bool needDelirium, bool needTowers)
         {
             bool unlocked = Utility.TryIsUnlocked(nd, out var uu) && uu;
             bool visited = Utility.TryIsVisited(nd, out var vv) && vv;
@@ -356,6 +365,9 @@ namespace AtlasBiomeHighlighter
                 mechanicTokenArray = mechanics.Tokens;
             }
 
+            string? towerName = null;
+            if (needTowers) Utility.TryGetTowerName(nd, out towerName);
+
             return new NodeRenderInfo(
                 nd,
                 (c.X, c.Y),
@@ -375,6 +387,7 @@ namespace AtlasBiomeHighlighter
                 mechanicTokenArray,
                 hasDelirium,
                 deliriumPercent,
+                towerName,
                 Settings.ShowAreaBonuses.Value && Settings.ShowLabels.Value
                     ? ReadAreaBonus(nd, (c.X, c.Y)) : null);
         }
@@ -487,7 +500,7 @@ namespace AtlasBiomeHighlighter
         {
             _visibleConnectionSegments.Clear();
 
-            if (_neighborsByCoord.Count == 0 || _visibleNodeInfos.Count == 0)
+            if (!Settings.DrawMapConnections.Value || _neighborsByCoord.Count == 0 || _visibleNodeInfos.Count == 0)
                 return;
 
             for (int i = 0; i < _visibleNodeInfos.Count; i++)

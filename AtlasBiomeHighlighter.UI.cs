@@ -42,35 +42,108 @@ namespace AtlasBiomeHighlighter
             DrawWaypointHotkeyCapturePopup();
         }
 
+        private static bool ArmySwitch(string title, ToggleNode option)
+        {
+            bool value = option.Value;
+            if (!ImGui.Checkbox(title, ref value)) return false;
+            option.Value = value;
+            return true;
+        }
+
         private void DrawConquerorsSettings(AtlasBiomeSettings s)
         {
             if (!ImGui.CollapsingHeader("Conquerors | Castles & Recruitment")) return;
             ImGui.Indent();
-            DrawHighlightRow("Castles", s.HighlightCastles.Value, v => { s.HighlightCastles.Value = v; _armyRefresh = true; },
-                "ArmyCastle", s.CastleColor.Value, c => s.CastleColor.Value = c);
-            DrawHighlightRow("Castle guards", s.HighlightCastleGuards.Value, v => { s.HighlightCastleGuards.Value = v; _armyRefresh = true; },
-                "ArmyGuard", s.CastleGuardColor.Value, c => s.CastleGuardColor.Value = c);
-            DrawHighlightRow("Conqueror bonus maps", s.HighlightConquerorBonuses.Value, v => { s.HighlightConquerorBonuses.Value = v; _armyRefresh = true; },
-                "ArmyBonus", s.ConquerorBonusColor.Value, c => s.ConquerorBonusColor.Value = c);
-            DrawHighlightRow("Recruitment outposts", s.HighlightOutposts.Value, v => { s.HighlightOutposts.Value = v; _armyRefresh = true; },
-                "ArmyOutpost", s.OutpostColor.Value, c => s.OutpostColor.Value = c);
-            if (s.HighlightOutposts.Value)
+            ImGui.TextDisabled("Atlas panel");
+            if (ArmySwitch("Castle tracker", s.ShowConquerorsPanel))
+            {
+                _guidedStory = -1;
+                _castleExpanded = false;
+            }
+            if (s.ShowConquerorsPanel.Value)
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton("Reset position##CastlePanel"))
+                {
+                    s.CastlePanelMoved = false;
+                    s.CastlePanelRight.Value = 24;
+                    s.CastlePanelTop.Value = 8;
+                }
+                ImGui.TextDisabled("Click the arrow beside Atlas Skill Control. Drag the arrow or header to move.");
+                ArmySwitch("Faction overview", s.ShowFactionOverview);
+                if (s.ShowFactionOverview.Value)
+                    ImGui.TextDisabled("Public league data every 5 min while expanded. Diff compares the last two updates.");
+                if (ArmySwitch("Hide completed story castles", s.HideCompletedCastles) &&
+                    s.HideCompletedCastles.Value && _guidedStory >= 0 && _story[_guidedStory]?.Completed == true)
+                    _guidedStory = -1;
+                if (_guidedStory >= 0 && ImGui.SmallButton("Clear castle guide")) _guidedStory = -1;
+            }
+            ImGui.Separator();
+            ImGui.TextDisabled("Map markers");
+            DrawHighlightRow("Burning - Reset", s.HighlightBurningNodes.Value, v =>
+            {
+                s.HighlightBurningNodes.Value = v;
+                if (!v) s.BurningOnly.Value = false;
+                _armyRefresh = true;
+            }, "ArmyBurning", s.BurningNodeColor.Value, c => s.BurningNodeColor.Value = c);
+            if (s.HighlightBurningNodes.Value)
             {
                 ImGui.Indent();
-                ImGui.TextDisabled("x214 = units left    P8 = power per unit    200g = gold per unit");
-                int steps = s.OutpostMaxSteps.Value;
-                if (ImGui.SliderInt("Extra steps", ref steps, 0, AllOutposts,
-                    steps == 0 ? "Unlocked only" : steps == AllOutposts ? "All" : "%d"))
-                    s.OutpostMaxSteps.Value = steps;
-                ImGui.TextDisabled("Estimated from unlocked nodes along known connections. All includes unknown routes.");
-                int power = s.OutpostMinPower.Value;
-                if (ImGui.SliderInt("Minimum unit power", ref power, 0, s.OutpostMinPower.Max))
-                    s.OutpostMinPower.Value = power;
-                int cost = s.OutpostMaxCost.Value;
-                if (ImGui.SliderInt("Max gold per unit", ref cost, 0, s.OutpostMaxCost.Max, cost == 0 ? "No limit" : "%d"))
-                    s.OutpostMaxCost.Value = cost;
-                DrawColorEdit("Locked outposts", s.LockedOutpostColor.Value, c => s.LockedOutpostColor.Value = c, false);
+                ImGui.TextDisabled("Burning defence missions. Look for Beckon Warlord after victory.");
+                int radius = s.BurningRadius.Value;
+                if (ImGui.SliderInt("Burning ring radius", ref radius, s.BurningRadius.Min, s.BurningRadius.Max))
+                    s.BurningRadius.Value = radius;
+                if (ArmySwitch("Burning only (hide other Atlas markers)", s.BurningOnly))
+                {
+                    _armyTarget = null;
+                    _guidedStory = -1;
+                    _armyRefresh = true;
+                }
                 ImGui.Unindent();
+            }
+            if (!ResetOnly)
+            {
+                DrawHighlightRow("Castles", s.HighlightCastles.Value, v => { s.HighlightCastles.Value = v; _armyRefresh = true; },
+                    "ArmyCastle", s.CastleColor.Value, c => s.CastleColor.Value = c);
+                DrawHighlightRow("Castle guards", s.HighlightCastleGuards.Value, v => { s.HighlightCastleGuards.Value = v; _armyRefresh = true; },
+                    "ArmyGuard", s.CastleGuardColor.Value, c => s.CastleGuardColor.Value = c);
+                DrawHighlightRow("Conqueror bonus maps", s.HighlightConquerorBonuses.Value, v => { s.HighlightConquerorBonuses.Value = v; _armyRefresh = true; },
+                    "ArmyBonus", s.ConquerorBonusColor.Value, c => s.ConquerorBonusColor.Value = c);
+                ImGui.Separator();
+                ImGui.TextDisabled("Recruitment");
+                DrawHighlightRow("Recruitment outposts", s.HighlightOutposts.Value, v => { s.HighlightOutposts.Value = v; _armyRefresh = true; },
+                    "ArmyOutpost", s.OutpostColor.Value, c => s.OutpostColor.Value = c);
+                if (s.HighlightOutposts.Value)
+                {
+                    ImGui.Indent();
+                    ImGui.TextDisabled("x214 = units left    P8 = power per unit    200g = gold per unit");
+                    ImGui.TextDisabled("Ready = known stock. Check = unknown. Empty outposts are hidden.");
+                    string unit = s.OutpostUnitName ?? string.Empty;
+                    ImGui.SetNextItemWidth(Math.Clamp(ImGui.GetContentRegionAvail().X - 160, 96, 330));
+                    if (ImGui.InputText("Unit name", ref unit, 96)) s.OutpostUnitName = unit;
+                    ImGui.SameLine();
+                    if (ImGui.SmallButton("Clear##OutpostName")) s.OutpostUnitName = string.Empty;
+                    int steps = s.OutpostMaxSteps.Value;
+                    if (ImGui.SliderInt("Extra steps", ref steps, 0, AllOutposts,
+                        steps == 0 ? "Unlocked only" : steps == AllOutposts ? "All" : "%d"))
+                        s.OutpostMaxSteps.Value = steps;
+                    ImGui.TextDisabled("Estimated from unlocked nodes along known connections. All includes unknown routes.");
+                    int power = s.OutpostMinPower.Value;
+                    if (ImGui.SliderInt("Minimum unit power", ref power, 0, s.OutpostMinPower.Max))
+                        s.OutpostMinPower.Value = power;
+                    int cost = s.OutpostMaxCost.Value;
+                    if (ImGui.SliderInt("Max gold per unit", ref cost, 0, s.OutpostMaxCost.Max, cost == 0 ? "No limit" : "%d"))
+                        s.OutpostMaxCost.Value = cost;
+                    int units = s.OutpostMinUnits.Value;
+                    if (ImGui.SliderInt("Minimum units", ref units, 0, s.OutpostMinUnits.Max, units == 0 ? "Include unknown" : "%d"))
+                        s.OutpostMinUnits.Value = units;
+                    DrawHighlightRow("Best power per gold", s.OutpostBestValue.Value, v => s.OutpostBestValue.Value = v,
+                        "ArmyBest", s.BestValueColor.Value, c => s.BestValueColor.Value = c);
+                    if (s.OutpostBestValue.Value)
+                        ImGui.TextDisabled("Ranks in-stock, unlocked matches. Equal ratios keep normal colours.");
+                    DrawColorEdit("Locked outposts", s.LockedOutpostColor.Value, c => s.LockedOutpostColor.Value = c, false);
+                    ImGui.Unindent();
+                }
             }
             if (ArmyEnabled)
             {
@@ -91,6 +164,7 @@ namespace AtlasBiomeHighlighter
         private static string ArmyGroupName(ArmyKind kind) => kind switch
         {
             ArmyKind.Castle => "Castles",
+            ArmyKind.Burning => "Burning - Reset",
             ArmyKind.Guards => "Castle guards",
             ArmyKind.Bonus => "Conqueror bonus maps",
             ArmyKind.Outpost => "Recruitment outposts",
@@ -166,8 +240,12 @@ namespace AtlasBiomeHighlighter
                         var color = ArmyColor(node);
                         ImGui.TextColored(new Vector4(color.R / 255f, color.G / 255f, color.B / 255f, 1f), "*");
                         ImGui.SameLine();
-                        if (ImGui.Selectable($"{node.Summary}   {node.Coord}###Army{node.Coord}", selected))
+                        string badge = IsBestPost(node) ? "BEST   " : string.Empty;
+                        if (ImGui.Selectable($"{badge}{node.Summary}   {node.Coord}###Army{node.Coord}", selected))
+                        {
+                            _guidedStory = -1;
                             _armyTarget = selected ? null : node.Coord;
+                        }
                     }
                 }
             }
@@ -415,7 +493,7 @@ namespace AtlasBiomeHighlighter
             { int v = s.IslandRumourLabelMaxWidth.Value; if (ImGui.SliderInt("Table max width", ref v, s.IslandRumourLabelMaxWidth.Min, s.IslandRumourLabelMaxWidth.Max)) s.IslandRumourLabelMaxWidth.Value = v; }
             { int v = s.IslandRumourLabelSpacing.Value; if (ImGui.SliderInt("Table row height", ref v, s.IslandRumourLabelSpacing.Min, s.IslandRumourLabelSpacing.Max)) s.IslandRumourLabelSpacing.Value = v; }
             { float v = s.IslandRumourLabelBackgroundOpacity.Value; if (ImGui.SliderFloat("Table background opacity", ref v, s.IslandRumourLabelBackgroundOpacity.Min, s.IslandRumourLabelBackgroundOpacity.Max)) s.IslandRumourLabelBackgroundOpacity.Value = v; }
-            ImGui.TextDisabled("Fast mode scans all Rumors. Live mode limits the expensive child scan to currently visible atlas buttons.");
+            ImGui.TextDisabled("Nearby boats are preloaded. Preferred Rumours guides also scan distant boats.");
             if (ImGui.SmallButton("Reset table style##island_rumours_reset_style"))
             {
                 s.IslandRumourLabelFontSize.Value = 16;

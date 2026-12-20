@@ -687,6 +687,10 @@ namespace AtlasBiomeHighlighter
         private void ResetAtlasCache()
         {
             ResetArmyNodes();
+            _lastAtlasCenters.Clear();
+            _lastRawCenters.Clear();
+            _partialZoomFrames = 0;
+            _correctedCenters.Clear();
             ResetAreaBonuses();
             _atlasNodes = Array.Empty<AtlasNodeDescription>();
             ResetVisibleCacheBuild();
@@ -916,7 +920,10 @@ namespace AtlasBiomeHighlighter
             long now = Environment.TickCount64;
             bool viewMoving = TrackAtlasMotion(now);
             int refreshMs = _retryAtlasRead ? AtlasReadRetryMs : Settings.AtlasRefreshMs.Value;
-            bool refreshGraph = opening || _atlasRefreshSw.ElapsedMilliseconds >= refreshMs;
+            // Delay only the periodic rebuild during a drag. A growing atlas,
+            // a failed read and an opening atlas must still be handled immediately.
+            long refreshDue = refreshMs + (viewMoving && !_retryAtlasRead ? Math.Min(refreshMs, 4000) : 0);
+            bool refreshGraph = opening || _atlasRefreshSw.ElapsedMilliseconds >= refreshDue;
             // A newly opened atlas can expose a non-empty but incomplete list.
             // Check for growth without rebuilding the graph on every camera move.
             if (viewMoving)
@@ -971,7 +978,7 @@ namespace AtlasBiomeHighlighter
             TickNavigationCoordStabilityDebug();
 
             int effectiveScreenRefreshMs = IsLowLatencyVisibleCacheEnabled()
-                ? Math.Min(Settings.ScreenRefreshMs.Value, 50)
+                ? Math.Min(Settings.ScreenRefreshMs.Value, _visibleNodeInfos.Count == 0 ? 50 : 200)
                 : Settings.ShowLabels.Value
                     ? Math.Min(Settings.ScreenRefreshMs.Value, 250)
                     : Settings.ScreenRefreshMs.Value;

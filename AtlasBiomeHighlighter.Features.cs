@@ -203,8 +203,11 @@ namespace AtlasBiomeHighlighter
             hotkey.OnValueChanged += () => Input.RegisterKey(hotkey);
         }
 
+        private bool _routeGraphDirty = true;
+
         private void RefreshGraphCaches()
         {
+            _routeGraphDirty = true;
             _nodeByCoord.Clear();
             ReleaseNeighborLists();
 
@@ -282,19 +285,18 @@ namespace AtlasBiomeHighlighter
             foreach (var kv in _nodeByCoord)
             {
                 var nd = kv.Value;
-                if (nd?.Element is null)
+                var element = nd?.Element;
+                if (element == null)
                     continue;
 
                 var coord = kv.Key;
-                string? name = null;
-                try { name = nd.Element.Area?.Name; } catch { }
-                if (string.IsNullOrWhiteSpace(name) && Utility.TryGetAnyMapName(nd, out var resolvedName))
-                    name = resolvedName;
-
-                bool visited = Utility.TryIsVisited(nd, out var v) && v;
-                bool unlocked = Utility.TryIsUnlocked(nd, out var u) && u;
+                bool visited, unlocked;
+                try { visited = element.IsVisited; }
+                catch { visited = Utility.TryIsVisited(nd, out var v) && v; }
+                try { unlocked = element.IsUnlocked; }
+                catch { unlocked = Utility.TryIsUnlocked(nd, out var u) && u; }
                 bool active = false;
-                try { active = nd.Element.IsActive; } catch { }
+                try { active = element.IsActive; } catch { }
 
                 if (!_pathGraphNodes.TryGetValue(coord, out var node))
                 {
@@ -304,6 +306,16 @@ namespace AtlasBiomeHighlighter
 
                 
                 
+                // Only a visited -> unvisited transition compares names. Avoid
+                // resolving every unexplored area on each graph refresh.
+                string? name = null;
+                if (visited || node.Visited)
+                {
+                    try { name = element.Area?.Name; } catch { }
+                    if (string.IsNullOrWhiteSpace(name) && Utility.TryGetAnyMapName(nd, out var resolvedName))
+                        name = resolvedName;
+                }
+
                 if (node.Visited && !visited && !string.IsNullOrWhiteSpace(node.Name) &&
                     !string.IsNullOrWhiteSpace(name) &&
                     string.Equals(node.Name, name, StringComparison.Ordinal))
@@ -332,7 +344,7 @@ namespace AtlasBiomeHighlighter
                         continue;
 
                     AddPersistentPathEdge(src, dst);
-                    AddPersistentPathEdge(dst, src);
+                    // RefreshGraphCaches already inserted the reverse neighbor.
                 }
             }
         }
@@ -2136,6 +2148,7 @@ namespace AtlasBiomeHighlighter
 
         private void ClearShortestPathCache()
         {
+            _routeGraphDirty = true;
             _shortestPath.Clear();
             _shortestPaths.Clear();
             _shortestPathStepByCoord.Clear();
@@ -2145,13 +2158,24 @@ namespace AtlasBiomeHighlighter
 
         private void RecomputeShortestPathIfNeeded()
         {
-            ClearShortestPathCache();
             SyncSelectedWaypoint();
+            if (!Settings.DrawShortestPath.Value || _pathGraphAdjacency.Count == 0)
+            {
+                ClearShortestPathCache();
+                return;
+            }
 
-            if (!Settings.DrawShortestPath.Value) return;
-            if (_pathGraphAdjacency.Count == 0) return;
-
-            BuildAtlasRouteStepDistances(_atlasRouteStepDistanceByCoord);
+            // Panning and changing waypoints do not change the Atlas frontier.
+            // Reuse a single breadth-first tree for every destination.
+            if (_routeGraphDirty)
+            {
+                BuildAtlasRouteStepDistances(_atlasRouteStepDistanceByCoord);
+                _routeGraphDirty = false;
+            }
+            _shortestPath.Clear();
+            _shortestPaths.Clear();
+            _shortestPathStepByCoord.Clear();
+            _shortestPathStableScreenByCoord.Clear();
 
             foreach (var target in EnumerateSelectedWaypointCoords())
             {
@@ -2159,7 +2183,7 @@ namespace AtlasBiomeHighlighter
                     continue;
 
                 var path = new List<(int x, int y)>(64);
-                BfsFromAtlasFrontier(target, path);
+                TraceAtlasRoute(target, path);
                 if (path.Count < 2)
                     continue;
 
@@ -2191,9 +2215,12 @@ namespace AtlasBiomeHighlighter
             return _atlasRouteStepDistanceByCoord.TryGetValue(coord, out steps);
         }
 
+        private readonly Dictionary<(int x, int y), (int x, int y)> _routeParents = new(2048);
+
         private void BuildAtlasRouteStepDistances(Dictionary<(int x, int y), int> distOut)
         {
             distOut.Clear();
+            _routeParents.Clear();
             if (_pathGraphNodes.Count == 0 || _pathGraphAdjacency.Count == 0)
                 return;
 
@@ -2213,6 +2240,7 @@ namespace AtlasBiomeHighlighter
                     if (!distOut.TryAdd(node.Coord, 0))
                         continue;
 
+                    _routeParents[node.Coord] = node.Coord;
                     q.Enqueue(node.Coord);
                 }
             }
@@ -2240,71 +2268,15 @@ namespace AtlasBiomeHighlighter
                     if (!distOut.TryAdd(nb, nextDist))
                         continue;
 
+                    _routeParents[nb] = cur;
                     q.Enqueue(nb);
                 }
             }
         }
 
-        private void BfsFromAtlasFrontier((int x, int y) goal, List<(int x, int y)> pathOut)
+        private void TraceAtlasRoute((int x, int y) goal, List<(int x, int y)> pathOut)
         {
-            
-            
-            
-            var q = new Queue<(int x, int y)>(512);
-            var dist = new Dictionary<(int x, int y), int>(_pathGraphNodes.Count);
-            var prev = new Dictionary<(int x, int y), (int x, int y)>(_pathGraphNodes.Count);
-
-            bool haveConnections = _pathGraphAdjacency.Count > 0;
-
-            void Seed(Func<PathGraphNode, bool> predicate)
-            {
-                foreach (var node in _pathGraphNodes.Values)
-                {
-                    if (!predicate(node))
-                        continue;
-
-                    if (haveConnections && !node.HasConnections)
-                        continue;
-
-                    if (!dist.TryAdd(node.Coord, 0))
-                        continue;
-
-                    prev[node.Coord] = node.Coord;
-                    q.Enqueue(node.Coord);
-                }
-            }
-
-            
-            Seed(n => n.Visited);
-
-            if (q.Count == 0)
-                Seed(n => n.Active);
-            if (q.Count == 0)
-                Seed(n => n.Unlocked);
-
-            while (q.Count > 0)
-            {
-                var cur = q.Dequeue();
-                if (cur.Equals(goal))
-                    break;
-
-                if (!_pathGraphAdjacency.TryGetValue(cur, out var nbs))
-                    continue;
-
-                int nextDist = dist[cur] + 1;
-                foreach (var nb in nbs)
-                {
-                    if (!_pathGraphNodes.ContainsKey(nb))
-                        continue;
-
-                    if (!dist.TryAdd(nb, nextDist))
-                        continue;
-
-                    prev[nb] = cur;
-                    q.Enqueue(nb);
-                }
-            }
-
+            var prev = _routeParents;
             if (!prev.ContainsKey(goal))
                 return;
 

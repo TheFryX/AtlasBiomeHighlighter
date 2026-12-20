@@ -10,18 +10,23 @@ namespace AtlasBiomeHighlighter
 {
     public partial class AtlasBiomeHighlighter
     {
-        private enum ArmyKind { None, Castle, Guards, Bonus, Outpost }
+        private enum ArmyKind { None, Castle, Guards, Burning, Bonus, Outpost }
 
         private sealed record ArmyNode(
             (int x, int y) Coord, ArmyKind Kind, string Name, string Tag,
-            int Steps, int Power, int Cost, bool Locked, bool Completed, bool Attempted)
+            int Steps, int Power, int Cost, bool Locked, bool Completed, bool Attempted, int? Remaining,
+            int StoryIndex = -1, bool Traversable = false)
         {
+            private static string StockLabel(int steps, int? remaining) =>
+                steps < 0 ? "Locked" : steps > 0 ? $"+{steps}" :
+                remaining switch { > 0 => "Ready", 0 => "Empty", _ => "Check" };
+
             public string Title { get; } = Kind == ArmyKind.Outpost
-                ? (Steps == 0 ? "Ready" : Steps < 0 ? "Locked" : $"+{Steps}") + " - " + Name
+                ? StockLabel(Steps, Remaining) + " - " + Name
                 : Name;
 
             public string Summary { get; } = Kind == ArmyKind.Outpost
-                ? $"{(Steps == 0 ? "READY" : Steps < 0 ? "LOCKED" : $"+{Steps}")}   {Name}   {Tag}"
+                ? $"{StockLabel(Steps, Remaining).ToUpperInvariant()}   {Name}   {Tag}"
                 : $"{Tag}   {Name}";
         }
 
@@ -44,6 +49,8 @@ namespace AtlasBiomeHighlighter
         private readonly List<(int x, int y)> _armyCoords = new();
         private int _armyCursor = -1;
         private bool _armyRefresh;
+        private bool _hireWasOpen;
+        private long _nextHireCheck;
         private (int x, int y)? _armyTarget;
 
         private static ArmyKind ArmyAreaKind(string id) => id switch
@@ -55,6 +62,15 @@ namespace AtlasBiomeHighlighter
             "Conquerors_Castle_EzomytePvP" or "Conquerors_Castle_Vampire" => ArmyKind.Castle,
             _ => ArmyKind.None
         };
+
+        // EndgameMapAtlas -> EndgameMaps -> WorldAreas for the Conquerors_Defend pin.
+        // CastleAttack content is independent. A defence map may also guard a castle.
+        private static bool IsBurningArea(string id) => id is
+            "Conquerors_Village_Defence_Endgame" or "Conquerors_WaterTemple_Endgame" or
+            "Conquerors_Ziggurat_Endgame" or "Conquerors_Karui_Defence_Endgame";
+
+        private static ArmyKind ResolveBurningKind(ArmyKind kind, string areaId, bool highlightBurning) =>
+            highlightBurning && IsBurningArea(areaId) ? ArmyKind.Burning : kind;
 
         private static ArmyKind ArmyContentKind(string id)
         {
@@ -76,6 +92,9 @@ namespace AtlasBiomeHighlighter
 
         private void ResetArmyNodes()
         {
+            Array.Clear(_story);
+            _bestPost = null;
+            _guidedStory = -1;
             _armyCoords.Clear();
             _armyNodes.Clear();
             _armyNext.Clear();
@@ -83,6 +102,8 @@ namespace AtlasBiomeHighlighter
             _armyDistance.Clear();
             _armyCursor = -1;
             _armyRefresh = false;
+            _hireWasOpen = false;
+            _nextHireCheck = 0;
             _armyTarget = null;
         }
 
@@ -110,12 +131,15 @@ namespace AtlasBiomeHighlighter
             }
         }
 
+        private bool ResetOnly => Settings.HighlightBurningNodes.Value && Settings.BurningOnly.Value;
+        private bool TrackStory => Settings.ShowConquerorsPanel.Value && (_castleExpanded || _guidedStory >= 0);
         private bool ArmyEnabled => Settings.HighlightCastles.Value || Settings.HighlightCastleGuards.Value ||
-                                    Settings.HighlightConquerorBonuses.Value || Settings.HighlightOutposts.Value;
+                                    Settings.HighlightConquerorBonuses.Value || Settings.HighlightOutposts.Value ||
+                                    Settings.HighlightBurningNodes.Value;
 
         private void UpdateArmyNodes(bool graphChanged)
         {
-            if (!ArmyEnabled)
+            if (!ArmyEnabled && !TrackStory)
             {
                 if (_armyCursor >= 0 || _armyNodes.Count != 0) ResetArmyNodes();
                 return;
@@ -125,6 +149,20 @@ namespace AtlasBiomeHighlighter
             // result on screen while reading the new one in small batches.
             // Very short graph refresh intervals must not restart an unfinished pass.
             if (graphChanged) _armyRefresh = true;
+            // A purchase need not change the Atlas graph. Refresh after closing Hire
+            // without shortening the normal graph refresh interval.
+            long now = Environment.TickCount64;
+            if (!ResetOnly && Settings.HighlightOutposts.Value && now >= _nextHireCheck)
+            {
+                _nextHireCheck = now + 150;
+                try
+                {
+                    bool open = GameController.IngameState.IngameUi.WorldMap?.Conquerors?.HireWindow?.IsVisible == true;
+                    if (_hireWasOpen && !open) _armyRefresh = true;
+                    _hireWasOpen = open;
+                }
+                catch { /* World map is being replaced. Retry on the next poll. */ }
+            }
             if (_armyRefresh && _armyCursor < 0)
             {
                 _armyRefresh = false;
@@ -132,8 +170,9 @@ namespace AtlasBiomeHighlighter
                 _armyNext.Clear();
                 _armyCoords.Clear();
                 _armyCoords.AddRange(_nodeByCoord.Keys);
-                if (Settings.HighlightOutposts.Value) BuildArmyDistances();
+                if (!ResetOnly && Settings.HighlightOutposts.Value) BuildArmyDistances();
             }
+            UpdateValueFilter();
             if (_armyCursor < 0) return;
 
             long start = Stopwatch.GetTimestamp();
@@ -161,15 +200,20 @@ namespace AtlasBiomeHighlighter
                 if (order == 0) order = a.Cost.CompareTo(b.Cost);
                 return order != 0 ? order : a.Coord.CompareTo(b.Coord);
             });
-            if (_armyTarget.HasValue && !_armyNodes.ContainsKey(_armyTarget.Value)) _armyTarget = null;
+            IndexStory();
+            RankOutposts();
+            if (_armyTarget is { } target && ArmyHighlight(target) == null) _armyTarget = null;
         }
 
         private ArmyNode ReadArmyNode(AtlasPanelNode element, (int x, int y) coord)
         {
             var area = element.Area;
-            var kind = ArmyAreaKind(area?.Id);
+            var idArea = area?.Id;
+            var kind = ArmyAreaKind(idArea);
+            int story = StorySlot(idArea);
+            if (story < 0 && (ResetOnly ? !IsBurningArea(idArea) : !ArmyEnabled)) return null;
             string bonus = null;
-            if (kind == ArmyKind.None && (Settings.HighlightCastleGuards.Value || Settings.HighlightConquerorBonuses.Value))
+            if (!ResetOnly && kind == ArmyKind.None && (Settings.HighlightCastleGuards.Value || Settings.HighlightConquerorBonuses.Value))
             {
                 var content = element.Content;
                 if (content != null)
@@ -185,6 +229,9 @@ namespace AtlasBiomeHighlighter
                 }
             }
 
+            var originalKind = kind;
+            kind = ResolveBurningKind(originalKind, idArea, Settings.HighlightBurningNodes.Value);
+
             if (kind == ArmyKind.None || (kind == ArmyKind.Outpost && !Settings.HighlightOutposts.Value))
                 return null;
             string name = area?.Name;
@@ -192,6 +239,7 @@ namespace AtlasBiomeHighlighter
             {
                 ArmyKind.Castle => "CASTLE",
                 ArmyKind.Guards => "GUARDS",
+                ArmyKind.Burning => originalKind == ArmyKind.Guards && Settings.HighlightCastleGuards.Value && !ResetOnly ? "BURNING - RESET + GUARDS" : "BURNING - RESET",
                 ArmyKind.Bonus => string.IsNullOrWhiteSpace(bonus) ? "BONUS" : bonus,
                 _ => "RECRUIT"
             };
@@ -200,6 +248,7 @@ namespace AtlasBiomeHighlighter
             int steps = unlocked ? 0 : _armyDistance.GetValueOrDefault(coord, -1);
             if (!unlocked && steps == 0) steps = -1;
             int power = 0, cost = 0;
+            int? remaining = null;
             if (kind == ArmyKind.Outpost)
             {
                 try
@@ -221,25 +270,29 @@ namespace AtlasBiomeHighlighter
                 }
                 catch { /* Still show the outpost if troop data isn't loaded. */ }
                 // Supply belongs to this Atlas node. Identical units can have different stock.
-                int? remaining = null;
                 try { remaining = RemainingRecruits(element.Stats); }
                 catch { /* Missing stock must not hide a valid unit or imply zero. */ }
                 tag = OutpostTag(power, cost, remaining);
             }
             return new ArmyNode(coord, kind, string.IsNullOrWhiteSpace(name) ? tag : name, tag, steps, power, cost,
-                !unlocked, element.IsCompleted, visited && !unlocked);
+                !unlocked, element.IsCompleted, visited && !unlocked, remaining, story, story >= 0 && element.CanTraverse);
         }
 
         private static bool MatchesArmyFilters(ArmyNode node, AtlasBiomeSettings s)
         {
+            if (s.HighlightBurningNodes.Value && s.BurningOnly.Value && node.Kind != ArmyKind.Burning) return false;
+            if (node.StoryIndex >= 0 && node.Completed && s.HideCompletedCastles.Value) return false;
             // Conquerors targets have their own reach filter, independent of Hide locked maps.
             if ((node.Completed && s.HideCompletedMaps.Value) || (node.Attempted && s.HideAttemptedMaps.Value)) return false;
             return node.Kind switch
             {
                 ArmyKind.Castle => s.HighlightCastles.Value,
                 ArmyKind.Guards => s.HighlightCastleGuards.Value,
+                ArmyKind.Burning => s.HighlightBurningNodes.Value,
                 ArmyKind.Bonus => s.HighlightConquerorBonuses.Value,
-                ArmyKind.Outpost => s.HighlightOutposts.Value &&
+                ArmyKind.Outpost => s.HighlightOutposts.Value && node.Remaining != 0 &&
+                    (s.OutpostMinUnits.Value == 0 || node.Remaining.GetValueOrDefault() >= s.OutpostMinUnits.Value) &&
+                    (string.IsNullOrWhiteSpace(s.OutpostUnitName) || node.Name.Contains(s.OutpostUnitName, StringComparison.OrdinalIgnoreCase)) &&
                     (!node.Locked || s.OutpostMaxSteps.Value == AllOutposts ||
                      (node.Steps > 0 && node.Steps <= s.OutpostMaxSteps.Value)) &&
                     !node.Completed && node.Power >= s.OutpostMinPower.Value &&
@@ -255,14 +308,59 @@ namespace AtlasBiomeHighlighter
         {
             ArmyKind.Castle => Settings.CastleColor.Value,
             ArmyKind.Guards => Settings.CastleGuardColor.Value,
+            ArmyKind.Burning => Settings.BurningNodeColor.Value,
             ArmyKind.Bonus => Settings.ConquerorBonusColor.Value,
-            _ => node.Steps == 0 ? Settings.OutpostColor.Value : Settings.LockedOutpostColor.Value
+            ArmyKind.Outpost when IsBestPost(node) => Settings.BestValueColor.Value,
+            _ => node.Steps == 0 && node.Remaining > 0 ? Settings.OutpostColor.Value : Settings.LockedOutpostColor.Value
         };
+
+        private ArmyNode _bestPost;
+        private (int Steps, int Power, int Cost, int Units, string Name, bool HideAttempted, bool Best, bool Enabled, bool Only) _valueFilter;
+
+        private void UpdateValueFilter()
+        {
+            var s = Settings;
+            var filter = (s.OutpostMaxSteps.Value, s.OutpostMinPower.Value, s.OutpostMaxCost.Value,
+                s.OutpostMinUnits.Value, s.OutpostUnitName, s.HideAttemptedMaps.Value, s.OutpostBestValue.Value,
+                s.HighlightOutposts.Value, ResetOnly);
+            if (filter == _valueFilter) return;
+            _valueFilter = filter;
+            RankOutposts();
+        }
+
+        // Restrict recommendations to known stock. Equal ratios across all offers
+        // give no meaningful recommendation, so retain normal colours in that case.
+        private static bool CanRank(ArmyNode n) => n.Kind == ArmyKind.Outpost && n.Steps == 0 &&
+            n.Remaining > 0 && n.Cost > 0 && n.Power > 0;
+
+        private static long CompareEfficiency(ArmyNode a, ArmyNode b) =>
+            (long)a.Power * b.Cost - (long)b.Power * a.Cost;
+
+        private static ArmyNode FindBestPost(List<ArmyNode> nodes, AtlasBiomeSettings s)
+        {
+            ArmyNode best = null;
+            bool different = false;
+            foreach (var n in nodes)
+            {
+                if (!CanRank(n) || !MatchesArmyFilters(n, s)) continue;
+                if (best == null) { best = n; continue; }
+                long diff = CompareEfficiency(n, best);
+                if (diff != 0) different = true;
+                if (diff > 0) best = n;
+            }
+            return different ? best : null;
+        }
+
+        private void RankOutposts() => _bestPost = Settings.OutpostBestValue.Value
+            ? FindBestPost(_armyList, Settings) : null;
+
+        private bool IsBestPost(ArmyNode n) => _bestPost != null && CanRank(n) && CompareEfficiency(n, _bestPost) == 0;
 
         private void RenderArmyGuide()
         {
-            if (_armyTarget is not { } coord || ArmyHighlight(coord) is not { } target ||
-                !_nodeByCoord.TryGetValue(coord, out var node) ||
+            var target = _guidedStory >= 0 && Settings.ShowConquerorsPanel.Value
+                ? _story[_guidedStory] : _armyTarget is { } coord ? ArmyHighlight(coord) : null;
+            if (target == null || !_nodeByCoord.TryGetValue(target.Coord, out var node) ||
                 !TryGetPreferredGuideTargetCenter(node, out var pos)) return;
             var origin = new Vector2(BorderX / 2f, BorderY / 2f);
             if (Vector2.DistanceSquared(origin, pos) <= 100f * 100f)
@@ -271,7 +369,7 @@ namespace AtlasBiomeHighlighter
                 return;
             }
             DrawPreferredGuideArrow(origin, pos, ArmyColor(target), Settings.PreferredGuideThickness.Value,
-                Settings.PreferredArrowSize.Value);
+                Settings.PreferredArrowSize.Value, respectOffscreenSetting: false);
         }
     }
 }

@@ -60,6 +60,7 @@ namespace AtlasBiomeHighlighter
         private long _lastIslandRumourLiveTooltipRefreshMs;
         private long _lastIslandRumourTooltipDiscoveryMs;
         private bool _islandRumourForceRefresh = true;
+        private bool _deferRumourScanOnce;
         private bool _islandRumourLiveScanWasEnabled;
 
         // Camera motion throttles only tooltip discovery. Rendering remains visually stable.
@@ -126,6 +127,7 @@ namespace AtlasBiomeHighlighter
             public long LastVisibleTooltipReadMs;
             public long NextRegionStatsAttemptMs;
             public long LastSeenMs;
+            public long LastDirectReadMs;
         }
 
         private readonly struct IslandRumourRegionStats
@@ -307,6 +309,7 @@ namespace AtlasBiomeHighlighter
         private void RequestIslandRumourRefresh()
         {
             _islandRumourForceRefresh = true;
+            foreach (var card in _islandRumourSnapshots) card.LastDirectReadMs = 0;
             _lastIslandRumourRefreshMs = 0;
         }
 
@@ -320,7 +323,8 @@ namespace AtlasBiomeHighlighter
             }
 
             long now = Environment.TickCount64;
-            UpdateIslandRumourCameraMotion(now);
+            using (ProfileScope("Island Rumours motion"))
+                UpdateIslandRumourCameraMotion(now);
             bool cameraMoving = IsIslandRumourCameraMoving(now);
             bool liveScanEnabled = Settings.IslandRumourLiveTooltipScanEnabled.Value;
 
@@ -341,26 +345,30 @@ namespace AtlasBiomeHighlighter
                 }
             }
 
-            bool movingBudgetAvailable =
-                !cameraMoving ||
-                ElapsedIslandRumourMilliseconds(updateStart) < IslandRumourMovingTotalWorkBudgetMs;
+            // The direct reader and live tooltip reader share a tick. Give
+            // pending scans a turn even when a tooltip is expensive every frame.
+            bool deferScan = !_deferRumourScanOnce && _islandRumourSnapshots.Count > 0 &&
+                ElapsedIslandRumourMilliseconds(updateStart) >= (cameraMoving ? IslandRumourMovingTotalWorkBudgetMs : 1.8);
+            _deferRumourScanOnce = deferScan;
 
             int refreshMs = Math.Clamp(
                 Settings.IslandRumourRefreshMs.Value,
                 Settings.IslandRumourRefreshMs.Min,
                 Settings.IslandRumourRefreshMs.Max);
 
-            if (!_islandRumourCacheScanInProgress &&
+            if (!deferScan && !_islandRumourCacheScanInProgress &&
                 (_islandRumourForceRefresh || now - _lastIslandRumourRefreshMs >= refreshMs))
             {
-                BeginIslandRumourCacheRefresh(now);
+                using (ProfileScope("Island Rumours begin"))
+                    BeginIslandRumourCacheRefresh(now);
             }
 
-            if (_islandRumourCacheScanInProgress && movingBudgetAvailable)
+            if (_islandRumourCacheScanInProgress && !deferScan)
             {
                 try
                 {
-                    RefreshIslandRumourCacheSlice(now, cameraMoving);
+                    using (ProfileScope("Island Rumours buttons slice"))
+                        RefreshIslandRumourCacheSlice(now, cameraMoving);
                 }
                 catch (Exception ex)
                 {
@@ -489,6 +497,15 @@ namespace AtlasBiomeHighlighter
                 CompleteIslandRumourCacheRefresh(now);
         }
 
+        private bool IsNearbyRumourButton(AtlasButtonNode button)
+        {
+            if (!button.IsVisible) return false;
+            var point = button.GetClientRect().Center;
+            return !float.IsFinite(point.X) || !float.IsFinite(point.Y) ||
+                (point.X >= -BorderX * .35f && point.Y >= -BorderY * .35f &&
+                 point.X <= BorderX * 1.35f && point.Y <= BorderY * 1.35f);
+        }
+
         private void RefreshIslandRumourCacheButton(AtlasButtonNode button, long now)
         {
             _islandRumourCacheScanButtonCount++;
@@ -499,6 +516,21 @@ namespace AtlasBiomeHighlighter
                 _islandRumourSeenButtonKeys.Add(buttonKey);
 
                 _islandRumourSnapshotsByKey.TryGetValue(buttonKey, out var snapshot);
+                // Keep enumeration and key tracking for the whole atlas. A single
+                // Rumors getter can exceed the slice budget on its own. Only do
+                // remote region reads for nearby boats or an active global guide.
+                bool globalGuide = Settings.HighlightPreferredMaps.Value && _preferredRumourTokensExact.Count > 0;
+                if (!globalGuide && !IsNearbyRumourButton(button))
+                {
+                    if (snapshot != null) AttachIslandRumourButton(snapshot, button, false);
+                    return;
+                }
+                if (snapshot != null && snapshot.LastDirectReadMs != 0 &&
+                    now - snapshot.LastDirectReadMs < (IsIslandRumourCameraMoving(now) ? 2500 : 1000))
+                {
+                    AttachIslandRumourButton(snapshot, button, false);
+                    return;
+                }
                 bool allowCompatibilityFallback =
                     snapshot == null && Settings.IslandRumourLiveTooltipScanEnabled.Value;
                 ReadActiveIslandRumours(
@@ -521,7 +553,7 @@ namespace AtlasBiomeHighlighter
                     buttonKey,
                     _islandRumourReadScratch,
                     now,
-                    isTooltipAuthoritative: false);
+                    isTooltipAuthoritative: false).LastDirectReadMs = now;
 
                 if (_islandRumourCacheScanFirstSource.Length == 0)
                     _islandRumourCacheScanFirstSource = source;
@@ -662,9 +694,14 @@ namespace AtlasBiomeHighlighter
 
             if (!_islandRumourTooltipDiscoveryInProgress && discoveryDue)
             {
-                var buttons = _atlasPanel?.Buttons;
-                if (buttons != null && buttons.Count != 0)
-                    BeginIslandRumourTooltipDiscovery(buttons, polledThisCall);
+                using (ProfileScope("Island Rumours discovery start"))
+                {
+                    var buttons = _atlasPanel?.Buttons;
+                    if (buttons != null && buttons.Count != 0)
+                        BeginIslandRumourTooltipDiscovery(buttons, polledThisCall);
+                    else
+                        _lastIslandRumourTooltipDiscoveryMs = now;
+                }
             }
 
             if (_islandRumourTooltipDiscoveryInProgress)
@@ -742,10 +779,8 @@ namespace AtlasBiomeHighlighter
         {
             try
             {
-                // The live child parser is intentionally screen-local. The direct Rumors cache
-                // still covers every atlas button; Tooltip/Children is visited only for buttons
-                // whose AtlasButtonNode.IsVisible flag is currently true.
-                if (!IsIslandRumourButtonEligibleForLiveTooltipScan(button) ||
+                // Keep tooltip traversal local even when a global guide is active.
+                if (!IsNearbyRumourButton(button) ||
                     !TryReadIslandRumoursFromTooltip(
                         button,
                         _islandRumourReadScratch,
@@ -1173,7 +1208,17 @@ namespace AtlasBiomeHighlighter
 
         private void UpdateIslandRumourCameraMotion(long now)
         {
-            if (!TryGetIslandRumourCameraAnchorCenter(out var center))
+            // Reuse the motion sample from Tick. Do not compare two different
+            // anchors when the map graph is replaced.
+            Vector2 center;
+            if (_motionAnchor != null)
+            {
+                if (!ReferenceEquals(_islandRumourCameraAnchorNode, _motionAnchor))
+                    _islandRumourHasCameraAnchorCenter = false;
+                _islandRumourCameraAnchorNode = _motionAnchor;
+                center = _motionCenter;
+            }
+            else if (!TryGetIslandRumourCameraAnchorCenter(out center))
             {
                 _islandRumourHasCameraAnchorCenter = false;
                 return;

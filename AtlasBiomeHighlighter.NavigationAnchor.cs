@@ -81,9 +81,10 @@ namespace AtlasBiomeHighlighter
             center = default;
             try
             {
-                if (node?.Element == null)
+                var element = node?.Element;
+                if (element == null)
                     return false;
-                center = node.Element.GetClientRect().Center;
+                center = element.GetClientRect().Center;
                 return float.IsFinite(center.X) && float.IsFinite(center.Y);
             }
             catch

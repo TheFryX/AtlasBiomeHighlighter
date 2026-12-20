@@ -75,6 +75,20 @@ namespace AtlasBiomeHighlighter
         public RangeNode<int> NodeRadius { get; set; } = new(20, 4, 40);
         public RangeNode<int> RingThickness { get; set; } = new(3, 1, 12);
         public RangeNode<float> Opacity { get; set; } = new(0.8f, 0.05f, 1.0f);
+        public ToggleNode ShowConquerorsPanel { get; set; } = new(true);
+        public ToggleNode ShowFactionOverview { get; set; } = new(true);
+        public ToggleNode HideCompletedCastles { get; set; } = new(false);
+        public bool CastlePanelMoved { get; set; }
+        public RangeNode<int> CastlePanelRight { get; set; } = new(24, 0, 16384);
+        public RangeNode<int> CastlePanelTop { get; set; } = new(8, 0, 16384);
+        public ToggleNode HighlightBurningNodes { get; set; } = new(false);
+        public ToggleNode BurningOnly { get; set; } = new(false);
+        public RangeNode<int> BurningRadius { get; set; } = new(24, 6, 60);
+        public ColorNode BurningNodeColor { get; set; } = new(Color.FromArgb(255, 190, 45));
+        public RangeNode<int> OutpostMinUnits { get; set; } = new(0, 0, 5000);
+        public string OutpostUnitName { get; set; } = string.Empty;
+        public ToggleNode OutpostBestValue { get; set; } = new(false);
+        public ColorNode BestValueColor { get; set; } = new(Color.FromArgb(255, 218, 91));
         public ToggleNode HighlightCastles { get; set; } = new(false);
         public ToggleNode HighlightCastleGuards { get; set; } = new(false);
         public ToggleNode HighlightConquerorBonuses { get; set; } = new(false);
