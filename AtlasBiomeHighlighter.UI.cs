@@ -245,6 +245,7 @@ namespace AtlasBiomeHighlighter
                         {
                             _guidedStory = -1;
                             _armyTarget = selected ? null : node.Coord;
+                            _guidedSite = null;
                         }
                     }
                 }
@@ -845,6 +846,7 @@ namespace AtlasBiomeHighlighter
             EnsureMechanicHighlightSettings(s);
 
             ImGui.Indent();
+            DrawPlayerSiteSettings(s);
             DrawHighlightRow("Deadly Map Boss", s.HighlightDeadlyBoss.Value, v => s.HighlightDeadlyBoss.Value = v, "DeadlyBoss", s.DeadlyBossRingColor.Value, c => s.DeadlyBossRingColor.Value = c);
             DrawHighlightRow("Moment of Zen / Merchant", s.HighlightMomentofZen.Value, v => s.HighlightMomentofZen.Value = v, "MomentofZen", s.MomentofZenRingColor.Value, c => s.MomentofZenRingColor.Value = c);
             DrawHighlightRow("Corrupted Nexus", s.HighlightCorruptedNexus.Value, v => s.HighlightCorruptedNexus.Value = v, "CorruptedNexus", s.CorruptedNexusRingColor.Value, c => s.CorruptedNexusRingColor.Value = c);

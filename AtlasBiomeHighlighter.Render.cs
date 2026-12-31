@@ -78,7 +78,7 @@ namespace AtlasBiomeHighlighter
         private bool CanSampleMap(NodeRenderInfo info) =>
             info.Node != null && !(Settings.HideCompletedMaps.Value && info.Completed) &&
             !(Settings.HideAttemptedMaps.Value && info.Attempted) &&
-            (!(ResetOnly || (Settings.HideLockedMaps.Value && info.Locked)) || ArmyHighlight(info.Coordinate) != null);
+            (!(ResetOnly || (Settings.HideLockedMaps.Value && info.Locked)) || ArmyHighlight(info.Coordinate) != null || SiteAt(info.Coordinate) != null);
 
         private readonly Dictionary<(int x, int y), Vector2> _lastRawCenters = new(256);
         private int _partialZoomFrames;
@@ -244,9 +244,14 @@ namespace AtlasBiomeHighlighter
                 return;
             if (_visibleNodeInfos.Count > 0)
                 using (ProfileScope("Render frame centers")) CheckZoomReadings();
+            _castlePanelBounds = default;
             if (Settings.ShowConquerorsPanel.Value && !HasSideClip)
             {
                 using (ProfileScope("Conquerors panel")) RenderCastlePanel();
+            }
+            if (!HasSideClip && !ResetOnly && Settings.HighlightPlayerHideouts.Value && Settings.ShowPlayerHideoutPanel.Value)
+            {
+                using (ProfileScope("Player Hideouts panel")) RenderPlayerSitePanel();
             }
             if (!HasAtlasClip)
             {
@@ -461,9 +466,10 @@ namespace AtlasBiomeHighlighter
                 
                 if (Settings.HideCompletedMaps.Value && info.Completed) continue;
                 if (Settings.HideAttemptedMaps.Value && info.Attempted) continue;
+                var site = SiteAt(info.Coordinate);
                 var army = ArmyHighlight(info.Coordinate);
                 bool armyOnly = ResetOnly || (Settings.HideLockedMaps.Value && info.Locked);
-                if (armyOnly && army == null) continue;
+                if (armyOnly && army == null && site == null) continue;
                 if (!TryGetFrameCenter(nd, out var center) || (HasAtlasClip && !InAtlasView(center)) ||
                     (Settings.ModernLabelCards.Value && !NearOverlayViewport(center)))
                     continue;
@@ -491,7 +497,7 @@ namespace AtlasBiomeHighlighter
                                       Settings.ShowDeliriumStatus.Value &&
                                       info.HasDelirium;
                 bool bonusWanted = !armyOnly && Settings.ShowLabels.Value && Settings.ShowAreaBonuses.Value && info.Bonus.HasValue;
-                bool specialWanted = standardSpecialWanted || deliriumWanted || army != null || bonusWanted;
+                bool specialWanted = site != null || standardSpecialWanted || deliriumWanted || army != null || bonusWanted;
 
                 
                 bool preferredWanted = false;
@@ -669,6 +675,12 @@ namespace AtlasBiomeHighlighter
                     DrawCircleFast(center, radius + (++extra) * 2, c, Settings.SpecialRingThickness.Value, NodeCircleSegments);
                 }
 
+                if (renderOverlay && site != null)
+                {
+                    var color = Utility.WithOpacity(Settings.PlayerHideoutColor.Value, Settings.Opacity.Value * Settings.SpecialAlphaMultiplier.Value);
+                    DrawCircleFast(center, radius + (++extra) * 2, color, Settings.SpecialRingThickness.Value, NodeCircleSegments);
+                }
+
                 if (profileRenderSections)
                     renderNodeRingsTicks += Stopwatch.GetTimestamp() - __ringsStart;
 
@@ -699,7 +711,12 @@ namespace AtlasBiomeHighlighter
                         bool labelContainsMapName = false;
                         bool hasMapName = !string.IsNullOrWhiteSpace(info.MapName);
 
-                        if (armyOnly)
+                        if (site != null)
+                        {
+                            text = $"Player Hideout  [{site.Badge}]";
+                            labelContainsMapName = true;
+                        }
+                        else if (armyOnly)
                         {
                             text = army.Kind == ArmyKind.Outpost ? string.Empty : info.MapName ?? army.Name;
                             labelContainsMapName = army.Kind != ArmyKind.Outpost;
@@ -783,7 +800,7 @@ namespace AtlasBiomeHighlighter
                         var pos = new Vector2(center.X - size.X / 2f, center.Y - (radius + offsetY));
 
                     
-                        var textColor = armyOnly ? ArmyColor(army) : Settings.LabelUseBiomeColor.Value ? ringColor : Settings.LabelTextColor.Value;
+                        var textColor = site != null ? Settings.PlayerHideoutColor.Value : armyOnly ? ArmyColor(army) : Settings.LabelUseBiomeColor.Value ? ringColor : Settings.LabelTextColor.Value;
 
                     
                         if (!armyOnly && labelContainsMapName && !(info.Visited || info.Unlocked))
@@ -844,6 +861,8 @@ namespace AtlasBiomeHighlighter
                 }
             }
             catch {  }
+
+            using (ProfileScope("Player Hideout guides")) RenderPlayerSiteGuides();
 
             try
             {

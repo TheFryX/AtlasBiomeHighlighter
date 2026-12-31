@@ -143,8 +143,9 @@ namespace AtlasBiomeHighlighter
         {
             var sflags = info.SpecialFlags;
             bool delirium = ShouldShowLabelDelirium(info);
+            bool playerSite = SiteAt(info.Coordinate) != null;
             bool special =
-                army != null ||
+                playerSite || army != null ||
                 (Settings.ShowAreaBonuses.Value && info.Bonus.HasValue && !(Settings.HideLockedMaps.Value && info.Locked)) ||
                 delirium ||
                 mechanicWanted ||
@@ -159,6 +160,7 @@ namespace AtlasBiomeHighlighter
 
             bool important = preferredWanted || special || (info.Unlocked && !info.Completed);
             int priority = army == null ? 0 : _armyTarget == info.Coordinate ? 2000 : 350;
+            if (playerSite) priority += 3000;
             if (preferredWanted) priority += 1000;
             if (delirium) priority += 850;
             if (special) priority += 700;
@@ -259,7 +261,13 @@ namespace AtlasBiomeHighlighter
                 candidate.PreferredWanted,
                 candidate.PreferredDisplayName,
                 out bool labelContainsMapName);
-            if (candidate.Army is { } army)
+            var site = SiteAt(info.Coordinate);
+            if (site != null)
+            {
+                title = "Player Hideout";
+                labelContainsMapName = true;
+            }
+            else if (candidate.Army is { } army)
             {
                 title = army.Kind == ArmyKind.Outpost ? army.Title : info.MapName ?? army.Name;
                 labelContainsMapName = army.Kind != ArmyKind.Outpost;
@@ -267,7 +275,7 @@ namespace AtlasBiomeHighlighter
             if (string.IsNullOrWhiteSpace(title))
                 return;
 
-            string detail = candidate.Army?.Tag ?? BuildModernLabelDetail(candidate, labelContainsMapName, compact);
+            string detail = site?.Badge ?? candidate.Army?.Tag ?? BuildModernLabelDetail(candidate, labelContainsMapName, compact);
             bool detailIsBiome = IsModernLabelBiomeDetail(candidate, detail, labelContainsMapName);
             var font = ImGui.GetFont();
             float uiFontSize = Math.Max(12f, ImGui.GetFontSize());
@@ -308,7 +316,9 @@ namespace AtlasBiomeHighlighter
                 float maxDetailWidth = detailIsBiome
                     ? Math.Clamp(maxPanelWidth * 0.46f, 72f, 136f)
                     : Math.Clamp(maxPanelWidth * 0.40f, 48f, 112f);
-                if (candidate.Army != null)
+                if (site != null)
+                    maxDetailWidth = Math.Max(32f, maxPanelWidth - leadingSpace - paddingRight - deliriumLayoutWidth - deliriumGap - detailGap - detailPaddingX * 2f - 76f);
+                else if (candidate.Army != null)
                     maxDetailWidth = Math.Min(Math.Max(48f, maxPanelWidth * (candidate.Army.Kind is ArmyKind.Outpost or ArmyKind.Burning ? 0.72f : 0.48f)),
                         Math.Max(32f, maxPanelWidth - leadingSpace - paddingRight - deliriumLayoutWidth - deliriumGap - detailGap - detailPaddingX * 2f - 54f));
                 detail = FitModernLabelText(font, detail, detailSizeKey, maxDetailWidth);
@@ -550,7 +560,7 @@ namespace AtlasBiomeHighlighter
                     panelMax.X - paddingRight - detailPaddingX - detailSize.X,
                     panelMin.Y + (mainRowHeight - detailSize.Y) * 0.5f));
 
-                Color rawTagAccent = candidate.Army != null ? ArmyColor(candidate.Army) : detailIsBiome
+                Color rawTagAccent = site != null ? Settings.PlayerHideoutColor.Value : candidate.Army != null ? ArmyColor(candidate.Army) : detailIsBiome
                     ? candidate.BiomeColor
                     : GetModernLabelDetailColor(candidate, detail);
                 Color tagAccent = Settings.ModernLabelAdaptiveTextContrast.Value
@@ -956,6 +966,7 @@ namespace AtlasBiomeHighlighter
 
         private Color GetModernLabelSignalAccent(ModernLabelCandidate candidate)
         {
+            if (SiteAt(candidate.Info.Coordinate) != null) return Settings.PlayerHideoutColor.Value;
             if (candidate.Army != null) return ArmyColor(candidate.Army);
             if (!Settings.ModernLabelPrioritySignalColors.Value)
                 return candidate.BiomeColor;

@@ -687,6 +687,7 @@ namespace AtlasBiomeHighlighter
         private void ResetAtlasCache()
         {
             ResetArmyNodes();
+            ResetPlayerSites();
             _lastAtlasCenters.Clear();
             _lastRawCenters.Clear();
             _partialZoomFrames = 0;
@@ -957,6 +958,7 @@ namespace AtlasBiomeHighlighter
 
             UpdateAreaBonusProgress(graphChanged);
             UpdateArmyNodes(graphChanged);
+            using (ProfileScope("Player Hideouts")) UpdatePlayerSites(graphChanged);
             HandleHotkeys();
 
             if (Settings.HighlightPreferredMaps.Value)

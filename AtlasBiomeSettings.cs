@@ -136,6 +136,10 @@ namespace AtlasBiomeHighlighter
         public ToggleNode HighlightCorruptedNexus { get; set; } = new(true);
         public ColorNode CorruptedNexusRingColor { get; set; } = new(Color.FromArgb(160, 32, 240));
         public ToggleNode ShowAreaBonuses { get; set; } = new(true);
+        public ToggleNode HighlightPlayerHideouts { get; set; } = new(true);
+        public ToggleNode ShowPlayerHideoutPanel { get; set; } = new(true);
+        public ToggleNode PlayerHideoutArrows { get; set; } = new(true);
+        public ColorNode PlayerHideoutColor { get; set; } = new(Color.FromArgb(255, 91, 190));
         public ToggleNode HighlightCleansed { get; set; } = new(true);
         public ColorNode CleansedRingColor { get; set; } = new(Color.FromArgb(255, 255, 255));
         public ToggleNode HighlightUniqueMaps { get; set; } = new(true);

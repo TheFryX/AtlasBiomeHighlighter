@@ -88,6 +88,7 @@ namespace AtlasBiomeHighlighter
             float handleX = Math.Max(0, _atlasClipRight - inset - button);
             if (!expanded || useDefault) _anchorLeft = useDefault || handleX < Math.Max(298f, font * 20.5f) - button;
             if (expanded && _anchorLeft) pos.X = Math.Min(handleX, _atlasClipRight - width);
+            _castlePanelBounds = new Vector4(pos.X, pos.Y, pos.X + width, pos.Y + height);
             ImGui.SetNextWindowPos(pos, ImGuiCond.Always);
             ImGui.SetNextWindowSize(size, ImGuiCond.Always);
             ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, new Vector2(1, 1));
@@ -159,6 +160,7 @@ namespace AtlasBiomeHighlighter
                         {
                             _guidedStory = selected ? -1 : i;
                             _armyTarget = null;
+                            _guidedSite = null;
                         }
                         hot = ImGui.IsItemHovered();
                         if (hot) ImGui.SetTooltip($"{n.Name}  {n.Coord}  /  Toggle guide");
