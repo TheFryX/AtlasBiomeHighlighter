@@ -138,6 +138,9 @@ namespace AtlasBiomeHighlighter
         public ToggleNode ShowAreaBonuses { get; set; } = new(true);
         public ToggleNode HighlightPlayerHideouts { get; set; } = new(true);
         public ToggleNode ShowPlayerHideoutPanel { get; set; } = new(true);
+        public bool PlayerHideoutPanelMoved { get; set; }
+        public RangeNode<int> PlayerHideoutPanelX { get; set; } = new(0, 0, 16384);
+        public RangeNode<int> PlayerHideoutPanelY { get; set; } = new(0, 0, 16384);
         public ToggleNode PlayerHideoutArrows { get; set; } = new(true);
         public ColorNode PlayerHideoutColor { get; set; } = new(Color.FromArgb(255, 91, 190));
         public ToggleNode HighlightCleansed { get; set; } = new(true);

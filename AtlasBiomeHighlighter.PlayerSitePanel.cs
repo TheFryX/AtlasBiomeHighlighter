@@ -7,7 +7,35 @@ namespace AtlasBiomeHighlighter
     public partial class AtlasBiomeHighlighter
     {
         private Vector4 _castlePanelBounds;
+        private bool _siteDragged;
+        private Vector2 _siteDragOffset;
+        private float _siteDragInset;
         private static readonly Vector4 SitePink = new(1f, .43f, .77f, 1f);
+
+        private void ResetSitePanelPosition()
+        {
+            Settings.PlayerHideoutPanelMoved = false;
+            Settings.PlayerHideoutPanelX.Value = 0;
+            Settings.PlayerHideoutPanelY.Value = 0;
+            _siteDragged = false;
+            _siteDragInset = 0;
+        }
+
+        private Vector2 SitePanelPosition(Vector2 viewport, Vector2 size, float handle, out float inset)
+        {
+            inset = 0;
+            if (!Settings.PlayerHideoutPanelMoved)
+                return SitePanelOrigin(viewport, size, handle, _castlePanelBounds);
+
+            // Save the handle, so collapsing a panel near the right edge restores the same spot.
+            var anchor = Vector2.Min(new Vector2(Settings.PlayerHideoutPanelX.Value,
+                Settings.PlayerHideoutPanelY.Value), viewport - new Vector2(handle));
+            // Keep the grab point fixed when dragging an expanded, right-aligned panel left.
+            float offset = Math.Min(_siteDragInset, size.X - handle);
+            var pos = Vector2.Clamp(anchor - new Vector2(offset, 0), Vector2.Zero, viewport - size);
+            inset = anchor.X - pos.X;
+            return pos;
+        }
 
         private static Vector2 SitePanelOrigin(Vector2 viewport, Vector2 size, float handle, Vector4 castle)
         {
@@ -38,7 +66,8 @@ namespace AtlasBiomeHighlighter
                 ? new Vector2(width, Math.Min(viewport.Y, handle + lines * line + 16))
                 : new Vector2(handle);
             if (size.X < handle || size.Y < handle || viewport.X < handle || viewport.Y < handle) return;
-            var pos = SitePanelOrigin(viewport, size, handle, _castlePanelBounds);
+            if (!expanded) _siteDragInset = 0;
+            var pos = SitePanelPosition(viewport, size, handle, out float inset);
             ImGui.SetNextWindowPos(pos, ImGuiCond.Always);
             ImGui.SetNextWindowSize(size, ImGuiCond.Always);
             ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
@@ -56,19 +85,39 @@ namespace AtlasBiomeHighlighter
                 var dl = ImGui.GetWindowDrawList();
                 var start = ImGui.GetWindowPos();
                 ImGui.SetCursorPos(Vector2.Zero);
-                if (ImGui.InvisibleButton("##SiteHandle", new Vector2(size.X, handle)))
+                bool clicked = ImGui.InvisibleButton("##SiteHandle", new Vector2(size.X, handle));
+                var mouse = ImGui.GetIO().MousePos;
+                if (ImGui.IsItemActivated())
+                {
+                    _siteDragged = false;
+                    _siteDragOffset = mouse - start;
+                    _siteDragInset = inset;
+                }
+                if (ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
+                {
+                    _siteDragged = true;
+                    var point = Vector2.Clamp(mouse - _siteDragOffset, Vector2.Zero, viewport - size);
+                    Settings.PlayerHideoutPanelMoved = true;
+                    Settings.PlayerHideoutPanelX.Value = (int)MathF.Round(point.X + _siteDragInset);
+                    Settings.PlayerHideoutPanelY.Value = (int)MathF.Round(point.Y);
+                }
+                if (clicked && !_siteDragged)
                     _sitesExpanded = !expanded;
                 bool hover = ImGui.IsItemHovered();
-                if (hover) ImGui.SetTooltip("Player Hideouts   /   Click to toggle");
+                if (!ImGui.IsItemActive()) _siteDragged = false;
+                if (hover && !_siteDragged) ImGui.SetTooltip("Player Hideouts   /   Click to toggle, drag to move");
                 uint tint = ImGui.GetColorU32(hover ? Vector4.One : SitePink);
-                Vector2 c = start + new Vector2(handle / 2);
+                Vector2 c = start + new Vector2(inset + handle / 2, handle / 2);
                 float rise = expanded ? -3 : 3;
                 dl.AddLine(c + new Vector2(-6, -rise), c + new Vector2(0, rise), tint, 2.2f);
                 dl.AddLine(c + new Vector2(0, rise), c + new Vector2(6, -rise), tint, 2.2f);
                 if (!expanded) return;
                 string count = !_sitesReady ? "..." : _siteRows.Count.ToString();
-                dl.AddText(start + new Vector2(handle + 4, (handle - font) / 2), tint,
-                    $"PLAYER HIDEOUTS  /  {count}" + (_sitePartial ? "  (partial)" : ""));
+                float titleX = inset > (width - handle) / 2 ? 9 : inset + handle + 4;
+                float room = (titleX < inset ? inset : width) - titleX - 4;
+                string title = $"PLAYER HIDEOUTS  /  {count}" + (_sitePartial ? "  (partial)" : "");
+                if (ImGui.CalcTextSize(title).X > room) title = $"HIDEOUTS  /  {count}";
+                dl.AddText(start + new Vector2(titleX, (handle - font) / 2), tint, title);
                 dl.AddLine(start + new Vector2(9, handle), start + new Vector2(width - 9, handle), tint, 1);
                 ImGui.SetCursorPos(new Vector2(9, handle + 6));
                 if (_siteRows.Count == 0)

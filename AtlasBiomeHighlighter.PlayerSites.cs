@@ -147,10 +147,15 @@ namespace AtlasBiomeHighlighter
             if (!s.HighlightPlayerHideouts.Value) return;
             ImGui.Indent();
             ArmySwitch("Show Player Hideout panel", s.ShowPlayerHideoutPanel);
+            if (s.ShowPlayerHideoutPanel.Value)
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton("Reset position##PlayerHideoutPanel"))
+                    ResetSitePanelPosition();
+                ImGui.TextDisabled("Drag the pink arrow or panel header to move it. Click to toggle.");
+            }
             ArmySwitch("Guide to off-screen Player Hideouts", s.PlayerHideoutArrows);
             if (_guidedSite.HasValue && ImGui.SmallButton("Clear hideout guide")) _guidedSite = null;
-            if (s.ShowPlayerHideoutPanel.Value)
-                ImGui.TextDisabled("Open the pink arrow by Atlas Skill Control for rewards, guides and Jump.");
             ImGui.Unindent();
         }
 
