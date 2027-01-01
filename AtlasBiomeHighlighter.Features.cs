@@ -266,7 +266,7 @@ namespace AtlasBiomeHighlighter
                 ReleaseNeighborLists();
             }
 
-            UpdatePersistentPathGraphCache();
+            _pathRefreshIndex = 0;
 
             static void AddNeighbor(List<(int, int)> list, Vector2i v)
             {
@@ -277,19 +277,22 @@ namespace AtlasBiomeHighlighter
             }
         }
 
-        private void UpdatePersistentPathGraphCache()
-        {
-            
-            
-            
-            foreach (var kv in _nodeByCoord)
-            {
-                var nd = kv.Value;
-                var element = nd?.Element;
-                if (element == null)
-                    continue;
+        private int _pathRefreshIndex = -1;
 
-                var coord = kv.Key;
+        private bool UpdatePersistentPathGraphCache()
+        {
+            if (_pathRefreshIndex < 0) return false;
+            long start = Stopwatch.GetTimestamp();
+            int first = _pathRefreshIndex;
+            while (_pathRefreshIndex < _atlasNodes.Length)
+            {
+                if (_pathRefreshIndex != first && (_pathRefreshIndex & 7) == 0 &&
+                    Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 0.75) return false;
+                var nd = _atlasNodes[_pathRefreshIndex++];
+                if (nd?.Element is not { } element) continue;
+                var c = nd.Coordinate;
+                var coord = (c.X, c.Y);
+                if (!_nodeByCoord.TryGetValue(coord, out var current) || !ReferenceEquals(current, nd)) continue;
                 bool visited, unlocked;
                 try { visited = element.IsVisited; }
                 catch { visited = Utility.TryIsVisited(nd, out var v) && v; }
@@ -308,8 +311,8 @@ namespace AtlasBiomeHighlighter
                 
                 // Only a visited -> unvisited transition compares names. Avoid
                 // resolving every unexplored area on each graph refresh.
-                string? name = null;
-                if (visited || node.Visited)
+                string? name = node.Name;
+                if (visited != node.Visited || (visited && name == null))
                 {
                     try { name = element.Area?.Name; } catch { }
                     if (string.IsNullOrWhiteSpace(name) && Utility.TryGetAnyMapName(nd, out var resolvedName))
@@ -332,6 +335,8 @@ namespace AtlasBiomeHighlighter
                 node.Active = active;
             }
 
+            _pathRefreshIndex = -1;
+            _routeGraphDirty = true;
             foreach (var kv in _neighborsByCoord)
             {
                 var src = kv.Key;
@@ -347,6 +352,7 @@ namespace AtlasBiomeHighlighter
                     // RefreshGraphCaches already inserted the reverse neighbor.
                 }
             }
+            return true;
         }
 
         private void AddPersistentPathEdge((int x, int y) src, (int x, int y) dst)
@@ -488,7 +494,7 @@ namespace AtlasBiomeHighlighter
 
         private void HandleHotkeys()
         {
-            if (_capturingPreferredGuideHotkey || _capturingWaypointHotkey)
+            if (_capturingWaypointHotkey || Environment.TickCount64 < _menuTypingUntil)
                 return;
 
             if (IsKeyPressedOnce(Settings.PreferredGuideLinesToggleHotkey.Value))

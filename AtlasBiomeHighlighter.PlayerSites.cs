@@ -140,25 +140,6 @@ namespace AtlasBiomeHighlighter
             Settings.HighlightPlayerHideouts.Value && !ResetOnly && _playerSites.TryGetValue(coord, out var site)
                 ? site : null;
 
-        private void DrawPlayerSiteSettings(AtlasBiomeSettings s)
-        {
-            DrawHighlightRow("Player Hideouts", s.HighlightPlayerHideouts.Value, v => s.HighlightPlayerHideouts.Value = v,
-                "PlayerHideout", s.PlayerHideoutColor.Value, c => s.PlayerHideoutColor.Value = c);
-            if (!s.HighlightPlayerHideouts.Value) return;
-            ImGui.Indent();
-            ArmySwitch("Show Player Hideout panel", s.ShowPlayerHideoutPanel);
-            if (s.ShowPlayerHideoutPanel.Value)
-            {
-                ImGui.SameLine();
-                if (ImGui.SmallButton("Reset position##PlayerHideoutPanel"))
-                    ResetSitePanelPosition();
-                ImGui.TextDisabled("Drag the pink arrow or panel header to move it. Click to toggle.");
-            }
-            ArmySwitch("Guide to off-screen Player Hideouts", s.PlayerHideoutArrows);
-            if (_guidedSite.HasValue && ImGui.SmallButton("Clear hideout guide")) _guidedSite = null;
-            ImGui.Unindent();
-        }
-
         private void RenderPlayerSiteGuides()
         {
             if (!Settings.HighlightPlayerHideouts.Value || ResetOnly || _playerSites.Count == 0 ||

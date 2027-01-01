@@ -173,6 +173,9 @@ namespace AtlasBiomeHighlighter
         private long _movingUntil;
         private long _lastMotionSample;
         private Vector2 _preloadAhead;
+        private const int EdgeReadLimit = 80;
+        private int _edgeCursor;
+        private readonly HashSet<(int x, int y)> _edgeChecked = new(128);
         private readonly Dictionary<AtlasNodeDescription, CachedAtlasInfo> _recentAtlasInfo =
             new(512, ReferenceEqualityComparer.Instance);
         private readonly record struct CachedAtlasInfo(NodeRenderInfo Info, long ReadAtMs, bool Mechanics, bool Delirium, bool Bonuses, bool Towers);
@@ -253,42 +256,85 @@ namespace AtlasBiomeHighlighter
             int processed = 0;
             int i = _visibleCacheBuildIndex;
 
+            // Look just beyond the current set on every drag tick, even when the
+            // main pass has already scanned that part of the node array. Share
+            // the tick budget and reserve time for unconnected nodes and jumps.
+            if (moving && lowLatencyLabels && _neighborsByCoord.Count != 0)
+            {
+                _edgeChecked.Clear();
+                int count = _visibleNodeInfos.Count;
+                for (int n = 0; n < count && processed < EdgeReadLimit; n++)
+                {
+                    if (Stopwatch.GetElapsedTime(buildStartTimestamp).TotalMilliseconds >= timeBudgetMs * .32)
+                        break;
+                    if (_edgeCursor >= count) _edgeCursor = 0;
+                    var coord = _visibleNodeInfos[_edgeCursor++].Coordinate;
+                    if (!_neighborsByCoord.TryGetValue(coord, out var adjacent)) continue;
+                    foreach (var key in adjacent)
+                    {
+                        if (_statusByCoord.ContainsKey(key) || !_edgeChecked.Add(key) ||
+                            !_nodeByCoord.TryGetValue(key, out var neighbor)) continue;
+                        processed++;
+                        Visit(neighbor);
+                        if (processed >= EdgeReadLimit || Stopwatch.GetElapsedTime(buildStartTimestamp).TotalMilliseconds >= timeBudgetMs * .32)
+                            break;
+                    }
+                }
+            }
+
+            // Advance the main cursor at least once even after a slow edge read.
             while (i < _atlasNodes.Length && processed < buildBudget)
             {
-                var nd = _atlasNodes[i];
-                i++;
+                bool readMetadata = Visit(_atlasNodes[i++]);
                 processed++;
+                if ((readMetadata || (processed & timeSliceMask) == 0) &&
+                    Stopwatch.GetElapsedTime(buildStartTimestamp).TotalMilliseconds >= timeBudgetMs)
+                    break;
+            }
 
+            bool Visit(AtlasNodeDescription nd)
+            {
                 bool readMetadata = false;
                 if (IsInVisibleCacheRange(nd, lowLatencyLabels))
                 {
                     // Positions stay live. The graph and quest progress invalidate
                     // metadata separately. Retry incomplete map names on the next pass.
                     if (_recentAtlasInfo.TryGetValue(nd, out var cached) &&
-                        now - cached.ReadAtMs < (moving ? 1500 : 500) &&
+                        now - cached.ReadAtMs < (moving ? 4500 : 2500) &&
                         cached.Mechanics == needMechanicInfo && cached.Delirium == needDelirium &&
                         cached.Bonuses == needBonus && cached.Towers == needTowers &&
                         !string.IsNullOrEmpty(cached.Info.MapName))
                     {
-                        StageVisibleNode(cached.Info, moving);
+                        StageVisibleNode(cached.Info, moving || lowLatencyLabels);
                     }
                     else
                     {
                         readMetadata = true;
                         var info = ReadVisibleNode(nd, needMechanicInfo, needDelirium, needTowers);
                         _recentAtlasInfo[nd] = new CachedAtlasInfo(info, now, needMechanicInfo, needDelirium, needBonus, needTowers);
-                        StageVisibleNode(info, moving);
+                        StageVisibleNode(info, moving || lowLatencyLabels);
                     }
                 }
 
-                if ((readMetadata || (processed & timeSliceMask) == 0) &&
-                    Stopwatch.GetElapsedTime(buildStartTimestamp).TotalMilliseconds >= timeBudgetMs)
-                    break;
+                return readMetadata;
             }
 
             _visibleCacheBuildIndex = i;
             if (_visibleCacheBuildIndex < _atlasNodes.Length)
                 return false;
+
+            // A node checked early can move back on screen before the last slice.
+            // Keep it only if the most recent render saw it and the graph still
+            // points at the very same node. Never carry metadata across a refresh.
+            if (lowLatencyLabels && now - _lastAtlasFrameMs < 120)
+            {
+                foreach (var info in _visibleNodeInfos)
+                    if (!_statusByCoordNext.ContainsKey(info.Coordinate) &&
+                        _lastRawCenters.ContainsKey(info.Coordinate) &&
+                        _recentAtlasInfo.ContainsKey(info.Node) &&
+                        _nodeByCoord.TryGetValue(info.Coordinate, out var live) && ReferenceEquals(live, info.Node))
+                        StageVisibleNode(info, false);
+            }
 
             if (_visibleNodeInfosNext.Count == 0 && _visibleNodeInfos.Count != 0 && !_skippedEmptyVisiblePass)
             {
@@ -303,7 +349,7 @@ namespace AtlasBiomeHighlighter
             return true;
         }
 
-        private void StageVisibleNode(NodeRenderInfo info, bool moving)
+        private void StageVisibleNode(NodeRenderInfo info, bool publishArrival)
         {
             var status = new NodeStatus(info.Unlocked, info.Visited, info.Completed);
             if (!_statusByCoordNext.TryAdd(info.Coordinate, status))
@@ -313,27 +359,35 @@ namespace AtlasBiomeHighlighter
 
             // Publish only new arrivals immediately. Old entries are retired
             // atomically at the end of the pass, so a partial scan cannot flicker.
-            if (moving && _statusByCoord.TryAdd(info.Coordinate, status))
+            if (publishArrival && _statusByCoord.TryAdd(info.Coordinate, status))
             {
                 _visibleNodes.Add(info.Node);
                 _visibleNodeInfos.Add(info);
             }
         }
 
-        private NodeRenderInfo ReadVisibleNode(AtlasNodeDescription nd, bool needMechanicInfo, bool needDelirium, bool needTowers)
+        // Only retain immutable label data across graph refreshes. Do not retain
+        // Core wrappers, screen positions, bonuses, mechanics or route state here.
+        private readonly record struct LabelIdentity(string AreaId, bool Visited, bool Unlocked, bool Completed, bool Cleansed);
+        private readonly record struct LabelData(LabelIdentity Key, long ReadAt, Biome Biome, Utility.SpecialFlags Flags,
+            string Name, string Unique, string NameToken, string IdToken);
+        private readonly Dictionary<(int x, int y), LabelData> _labelData = new(512);
+
+        private LabelData GetLabelData(AtlasNodeDescription nd, (int x,int y) coord, bool visited, bool unlocked, bool completed)
         {
-            bool unlocked = Utility.TryIsUnlocked(nd, out var uu) && uu;
-            bool visited = Utility.TryIsVisited(nd, out var vv) && vv;
-            bool completed = Utility.IsMapCompleted(nd);
-
-            var c = nd.Coordinate;
-
+            long now = Environment.TickCount64;
+            LabelIdentity key = default;
+            try
+            {
+                var element = nd.Element;
+                key = new(element.Area?.Id, visited, unlocked, completed, element.IsCleansed);
+            }
+            catch { }
+            bool valid = !string.IsNullOrEmpty(key.AreaId);
+            if (valid && _labelData.TryGetValue(coord, out var cached) &&
+                cached.Key == key && now - cached.ReadAt < 30000) return cached;
             var biome = Utility.TryGetBiome(nd);
-            var biomeDisplay = BiomeUtils.Display(biome);
             var sflags = Utility.TryGetSpecialFlags(nd);
-
-            bool attempted = Utility.IsMapAttempted(nd);
-            bool locked = Utility.IsMapLocked(nd);
 
             string? mapName = null;
             string nameToken = string.Empty;
@@ -350,6 +404,21 @@ namespace AtlasBiomeHighlighter
             string? uniqueName = null;
             if ((sflags & Utility.SpecialFlags.UniqueMap) != 0 && Utility.TryGetUniqueNameFromId(nd, out var un) && !string.IsNullOrWhiteSpace(un))
                 uniqueName = un;
+
+            var data = new LabelData(key, now, biome, sflags, mapName, uniqueName, nameToken, idToken);
+            if (valid && !string.IsNullOrWhiteSpace(mapName)) _labelData[coord] = data;
+            return data;
+        }
+
+        private NodeRenderInfo ReadVisibleNode(AtlasNodeDescription nd, bool needMechanicInfo, bool needDelirium, bool needTowers)
+        {
+            bool unlocked = Utility.TryIsUnlocked(nd, out var uu) && uu;
+            bool visited = Utility.TryIsVisited(nd, out var vv) && vv;
+            bool completed = Utility.IsMapCompleted(nd);
+            var c = nd.Coordinate;
+            var label = GetLabelData(nd, (c.X, c.Y), visited, unlocked, completed);
+            bool attempted = Utility.IsMapAttempted(nd);
+            bool locked = Utility.IsMapLocked(nd);
 
             string[] mechanicArray = Array.Empty<string>();
             string[] mechanicTokenArray = Array.Empty<string>();
@@ -371,18 +440,18 @@ namespace AtlasBiomeHighlighter
             return new NodeRenderInfo(
                 nd,
                 (c.X, c.Y),
-                biome,
-                biomeDisplay,
-                sflags,
+                label.Biome,
+                BiomeUtils.Display(label.Biome),
+                label.Flags,
                 completed,
                 attempted,
                 locked,
                 visited,
                 unlocked,
-                mapName,
-                uniqueName,
-                nameToken,
-                idToken,
+                label.Name,
+                label.Unique,
+                label.NameToken,
+                label.IdToken,
                 mechanicArray,
                 mechanicTokenArray,
                 hasDelirium,

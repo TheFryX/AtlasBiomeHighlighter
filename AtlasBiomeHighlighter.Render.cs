@@ -8,6 +8,7 @@ using ExileCore2;
 using ExileCore2.PoEMemory;
 using ExileCore2.PoEMemory.Elements.AtlasElements;
 using Hexa.NET.ImGui;
+using CameraFrame = ExileCore2.PoEMemory.MemoryObjects.Camera.CameraSnapshot;
 
 namespace AtlasBiomeHighlighter
 {
@@ -82,7 +83,61 @@ namespace AtlasBiomeHighlighter
 
         private readonly Dictionary<(int x, int y), Vector2> _lastRawCenters = new(256);
         private int _partialZoomFrames;
-        private long _partialZoomStart;
+        private long _lastScaleStepMs;
+        private const int CameraSettleLimitMs = 300;
+        private readonly record struct WorldAnchor(long Address, Vector3 Position, long RetryAt);
+        private readonly Dictionary<(int x, int y), WorldAnchor> _worldAnchors = new(1024);
+        private readonly HashSet<AtlasNodeDescription> _projectedNodes = new(512, ReferenceEqualityComparer.Instance);
+
+        private CameraFrame ReadAtlasCamera()
+        {
+            try
+            {
+                var frame = _atlasPanel?.Camera?.Snapshot;
+                if (frame == null || frame.Width <= 0 || frame.Height <= 0 ||
+                    MathF.Abs(frame.Width - _currentRenderDisplaySize.X) > 1 ||
+                    MathF.Abs(frame.Height - _currentRenderDisplaySize.Y) > 1 ||
+                    frame.Matrix == default) return null;
+                return frame;
+            }
+            catch { return null; }
+        }
+
+        // Validate the 3D anchor against the UI before trusting it. Some icons
+        // intentionally sit away from the terrain point. Keep those on the UI path.
+        private bool TryProjectMap(CameraFrame frame, in NodeRenderInfo info, long now,
+            ref int budget, out Vector2 point)
+        {
+            point = default;
+            var key = info.Coordinate;
+            long address = info.Node.Address;
+            bool known = _worldAnchors.TryGetValue(key, out var anchor) && anchor.Address == address;
+            if (known && anchor.RetryAt > now) return false;
+            if (!known || anchor.RetryAt != 0)
+            {
+                if (budget <= 0 || !TryGetFrameCenter(info.Node, out var live))
+                    return false;
+                budget--;
+                try
+                {
+                    var world = info.Node.Description3D?.Position;
+                    if (world.HasValue && world.Value != default)
+                    {
+                        point = frame.WorldToScreen(world.Value);
+                        if (point != default && Vector2.DistanceSquared(point, live) <= 1f)
+                        {
+                            _worldAnchors[key] = new(address, world.Value, 0);
+                            return true;
+                        }
+                    }
+                }
+                catch { }
+                _worldAnchors[key] = new(address, default, now + (_partialZoomFrames > 0 ? 120 : 500));
+                return false;
+            }
+            point = frame.WorldToScreen(anchor.Position);
+            return float.IsFinite(point.X) && float.IsFinite(point.Y) && point != default;
+        }
 
         // A wheel step can reach the UI scale before the camera origin. In that
         // intermediate state nodes scale exactly about (0,0), even when the
@@ -94,7 +149,8 @@ namespace AtlasBiomeHighlighter
             if (lengthSq < 30f * 30f || Vector2.DistanceSquared(from, to) < 1f) return false;
             ratio = Vector2.Dot(from, to) / lengthSq;
             float change = MathF.Abs(ratio - 1f);
-            return change > .02f && change < .27f &&
+            // A sequence of wheel steps can span much more than one notch.
+            return change > .02f && ratio > .1f && ratio < 10f &&
                    Vector2.DistanceSquared(from * ratio, to) < .19f * .19f;
         }
 
@@ -108,7 +164,7 @@ namespace AtlasBiomeHighlighter
                 _lastAtlasCenters.Clear();
                 _partialZoomFrames = 0;
             }
-            int scaleHits = 0, pending = 0;
+            int scaleHits = 0, pending = 0, comparable = 0;
             float firstRatio = 0;
             int oneIndex = -1;
             _lastAtlasFrameMs = now;
@@ -118,10 +174,20 @@ namespace AtlasBiomeHighlighter
             int count = 0;
             int stride = Math.Max(1, _visibleNodeInfos.Count / before.Length);
             int nextSample = 0;
+            var camera = ReadAtlasCamera();
+            int anchorBudget = 24;
+            _projectedNodes.Clear();
             for (int i = 0; i < _visibleNodeInfos.Count; i++)
             {
                 var info = _visibleNodeInfos[i];
-                if (!CanSampleMap(info) || !TryGetFrameCenter(info.Node, out var live)) continue;
+                if (!CanSampleMap(info)) continue;
+                if (camera != null && TryProjectMap(camera, info, now, ref anchorBudget, out var projected))
+                {
+                    _frameCenters[info.Node] = projected;
+                    _projectedNodes.Add(info.Node);
+                    continue;
+                }
+                if (!TryGetFrameCenter(info.Node, out var live)) continue;
                 if (consecutive && NearOverlayViewport(live) &&
                     _lastRawCenters.TryGetValue(info.Coordinate, out var raw) &&
                     IsScaleOnlyStep(raw, live, out float ratio))
@@ -129,8 +195,11 @@ namespace AtlasBiomeHighlighter
                     if (scaleHits == 0) { firstRatio = ratio; oneIndex = i; }
                     if (MathF.Abs(ratio - firstRatio) < .001f) scaleHits++;
                 }
-                if (_partialZoomFrames != 0 && _lastAtlasCenters.TryGetValue(info.Coordinate, out var shown) &&
-                    IsScaleOnlyStep(shown, live, out _)) pending++;
+                if (_partialZoomFrames != 0 && _lastAtlasCenters.TryGetValue(info.Coordinate, out var shown))
+                {
+                    comparable++;
+                    if (IsScaleOnlyStep(shown, live, out _)) pending++;
+                }
                 if (consecutive && i >= nextSample && count < before.Length && InAtlasView(live) &&
                     _lastAtlasCenters.TryGetValue(info.Coordinate, out var old) && InAtlasView(old))
                 {
@@ -147,17 +216,30 @@ namespace AtlasBiomeHighlighter
                 if (info.Node != null && _frameCenters.TryGetValue(info.Node, out var raw) && NearOverlayViewport(raw))
                     _lastRawCenters[info.Coordinate] = raw;
 
-            bool partial = pending >= 2 || scaleHits >= 2 || (scaleHits == 1 && _partialZoomFrames != 0);
-            if (partial && _partialZoomFrames < 4 && (_partialZoomFrames == 0 || now - _partialZoomStart < 50))
+            // The camera can commit once for an entire wheel burst. Measure the
+            // safety timeout from the last actual step, never from a repeated read.
+            // One or two late elements must not block an otherwise fresh camera.
+            bool newStep = scaleHits >= 2 || (scaleHits == 1 &&
+                (_partialZoomFrames != 0 || _projectedNodes.Count > 0));
+            if (newStep) _lastScaleStepMs = now;
+            bool waiting = pending > 0 && pending * 10 >= comparable;
+            if (newStep || (waiting && now - _lastScaleStepMs < CameraSettleLimitMs))
             {
-                if (_partialZoomFrames++ == 0) _partialZoomStart = now;
+                _partialZoomFrames++;
                 foreach (var info in _visibleNodeInfos)
                 {
-                    if (info.Node == null || !_lastRawCenters.TryGetValue(info.Coordinate, out var observed)) continue;
-                    if (_lastAtlasCenters.TryGetValue(info.Coordinate, out var previous))
-                        _frameCenters[info.Node] = previous;
-                    else
-                        _lastAtlasCenters[info.Coordinate] = observed;
+                    if (info.Node == null || !_frameCenters.ContainsKey(info.Node)) continue;
+                    if (_projectedNodes.Contains(info.Node))
+                    {
+                        var current = _frameCenters[info.Node];
+                        if (NearOverlayViewport(current)) _lastAtlasCenters[info.Coordinate] = current;
+                        else _lastAtlasCenters.Remove(info.Coordinate);
+                        continue;
+                    }
+                    // Raw positions can cross either viewport edge during a step.
+                    // Only draw points from the same committed camera snapshot.
+                    _frameCenters[info.Node] = _lastAtlasCenters.TryGetValue(info.Coordinate, out var previous)
+                        ? previous : new Vector2(float.NaN);
                 }
                 _correctedCenters.Clear();
                 return;
@@ -178,7 +260,8 @@ namespace AtlasBiomeHighlighter
 
             // Always read every drawable node live. Only repair an isolated bad
             // sample for one frame. A persistent change wins on the next frame.
-            if (TryFitZoom(before[..count], after[..count], out float scale, out var shift) &&
+            if (_projectedNodes.Count == 0 &&
+                TryFitZoom(before[..count], after[..count], out float scale, out var shift) &&
                 !(MathF.Abs(scale - 1f) > .02f && shift.LengthSquared() < 1f))
             {
                 int checkedCount = 0, mismatches = 0, fixCount = 0;
@@ -245,11 +328,11 @@ namespace AtlasBiomeHighlighter
             if (_visibleNodeInfos.Count > 0)
                 using (ProfileScope("Render frame centers")) CheckZoomReadings();
             _castlePanelBounds = default;
-            if (Settings.ShowConquerorsPanel.Value && !HasSideClip)
+            if (Settings.ShowConquerorsPanel.Value)
             {
                 using (ProfileScope("Conquerors panel")) RenderCastlePanel();
             }
-            if (!HasSideClip && !ResetOnly && Settings.HighlightPlayerHideouts.Value && Settings.ShowPlayerHideoutPanel.Value)
+            if (!ResetOnly && Settings.HighlightPlayerHideouts.Value && Settings.ShowPlayerHideoutPanel.Value)
             {
                 using (ProfileScope("Player Hideouts panel")) RenderPlayerSitePanel();
             }
@@ -275,11 +358,26 @@ namespace AtlasBiomeHighlighter
         private float _atlasClipRight;
         private float _atlasClipBottom;
         private bool HasSideClip => _atlasClipLeft > 0 || _atlasClipRight < _currentRenderDisplaySize.X;
-        private bool HasAtlasClip => HasSideClip || _atlasClipBottom < _currentRenderDisplaySize.Y;
+        private bool HasAtlasClip => HasDeviceClip || HasSideClip || _atlasClipBottom < _currentRenderDisplaySize.Y;
 
+        // Floating windows have their own ImGui draw lists. Keep their screen anchors
+        // independent of side panels and only expose buttons inside the free strip.
+        private bool FitsAtlasPanel(Vector2 pos, Vector2 size) =>
+            pos.X >= _atlasClipLeft && pos.X + size.X <= _atlasClipRight &&
+            pos.Y >= 0 && pos.Y + size.Y <= _atlasClipBottom &&
+            (!HasDeviceClip || !_deviceBounds.IntersectsWith(new RectangleF(pos.X,pos.Y,size.X,size.Y)));
+
+        private Vector2 ClampAtlasPanelDrag(Vector2 pos, Vector2 size) =>
+            Vector2.Clamp(pos, new Vector2(_atlasClipLeft, 0), new Vector2(_atlasClipRight, _atlasClipBottom) - size);
+
+        // A covered map is still on-screen. Keep its label placement, zoom
+        // samples and off-screen guides stable while the device is open.
         private bool InAtlasView(Vector2 point) =>
             point.X >= _atlasClipLeft && point.X < _atlasClipRight &&
             point.Y >= 0 && point.Y < _atlasClipBottom;
+
+        private bool CanHoverAtlas(Vector2 point) => InAtlasView(point) &&
+            (!HasDeviceClip || !_deviceBounds.Contains(point.X,point.Y));
 
         private bool NearOverlayViewport(Vector2 center) =>
             center.X >= -96f && center.Y >= -96f &&
@@ -287,6 +385,8 @@ namespace AtlasBiomeHighlighter
 
         private void UpdateAtlasClip()
         {
+            _deviceBounds = default;
+            _deviceAddress = 0;
             _atlasClipLeft = 0;
             _atlasClipRight = _currentRenderDisplaySize.X;
             _atlasClipBottom = _currentRenderDisplaySize.Y;
@@ -297,8 +397,14 @@ namespace AtlasBiomeHighlighter
             if (ui == null)
                 return;
 
-            // Army management is a modal above the still-visible world map.
-            // Test it separately from LargePanels, which skips full-width containers.
+            // The waystone/tablet window floats inside the still-visible Atlas.
+            try
+            {
+                if (ui.WorldMap?.MapDeviceElement is { IsVisible: true } device)
+                    ReadDeviceBounds(device);
+            }
+            catch { }
+
             try
             {
                 if (ui.ConquerorsArmyWindow?.IsVisible == true)
@@ -349,7 +455,7 @@ namespace AtlasBiomeHighlighter
         private void ClipGamePanel(Element panel, int side, long worldMap)
         {
             if (panel == null || panel.Address == 0 || panel.Address == worldMap ||
-                panel.Address == _atlasPanel?.Address || !panel.IsVisible)
+                panel.Address == _atlasPanel?.Address || panel.Address == _deviceAddress || !panel.IsVisible)
                 return;
             var rect = panel.GetClientRect();
             float width = _currentRenderDisplaySize.X;
@@ -384,7 +490,7 @@ namespace AtlasBiomeHighlighter
         private void DrawAtlasLine(Vector2 from, Vector2 to, float thickness, Color color)
         {
             if (HasAtlasClip)
-                ImGui.GetBackgroundDrawList().AddLine(from, to, GetCachedImGuiColor(color), thickness);
+                AtlasBackground().AddLine(from, to, GetCachedImGuiColor(color), thickness);
             else
                 Graphics.DrawLine(from, to, thickness, color);
         }
@@ -392,7 +498,7 @@ namespace AtlasBiomeHighlighter
         private void DrawAtlasText(string text, Vector2 position, Color color)
         {
             if (HasAtlasClip)
-                ImGui.GetBackgroundDrawList().AddText(position, GetCachedImGuiColor(color), text);
+                AtlasBackground().AddText(position, GetCachedImGuiColor(color), text);
             else
                 Graphics.DrawText(text, position, color);
         }
@@ -446,10 +552,10 @@ namespace AtlasBiomeHighlighter
 
             bool anyMechanicHighlightsEnabled = HasAnyMechanicHighlightEnabled();
             bool anyTowerHighlightsEnabled = HasAnyTowerHighlightEnabled();
-            ImDrawListPtr modernLabelDrawList = default;
+            AtlasDrawList modernLabelDrawList = default;
             if (Settings.ShowLabels.Value && Settings.ModernLabelCards.Value)
             {
-                modernLabelDrawList = ImGui.GetBackgroundDrawList();
+                modernLabelDrawList = AtlasBackground();
                 BeginModernNodeLabels();
                 PrepareAtlasSignalOriginCollisionGuard();
             }
@@ -900,7 +1006,7 @@ namespace AtlasBiomeHighlighter
             var lockedColor = Settings.ConnectionColorLocked.Value;
 
             var displaySize = ImGui.GetIO().DisplaySize;
-            var drawList = ImGui.GetBackgroundDrawList();
+            var drawList = AtlasBackground();
             uint unlockedPackedColor = GetCachedImGuiColor(unlockedColor);
             uint lockedPackedColor = GetCachedImGuiColor(lockedColor);
 
@@ -1139,11 +1245,11 @@ namespace AtlasBiomeHighlighter
             return v;
         }
 
-        private static void DrawTriangleFilled(Vector2 p1, Vector2 p2, Vector2 p3, Color color)
+        private void DrawTriangleFilled(Vector2 p1, Vector2 p2, Vector2 p3, Color color)
         {
             
             
-            var dl = ImGui.GetBackgroundDrawList();
+            var dl = AtlasBackground();
             var col = ToImGuiColor(color);
             dl.AddTriangleFilled(p1, p2, p3, col);
         }
@@ -1177,7 +1283,7 @@ namespace AtlasBiomeHighlighter
             if (segments < 5)
                 segments = 5;
 
-            var dl = ImGui.GetBackgroundDrawList();
+            var dl = AtlasBackground();
             dl.AddCircle(center, radius, GetCachedImGuiColor(color), segments, thickness);
         }
 
@@ -1924,7 +2030,7 @@ namespace AtlasBiomeHighlighter
         private void RenderWaypointPanel()
         {
 
-            if (!_waypointPanelOpen || HasSideClip) return;
+            if (!_waypointPanelOpen || HasSideClip || HasDeviceClip) return;
             if (!Settings.WaypointsEnabled.Value) return;
 
             

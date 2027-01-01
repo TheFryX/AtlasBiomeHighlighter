@@ -57,7 +57,7 @@ namespace AtlasBiomeHighlighter
         {
             float font = ImGui.GetFontSize();
             float handle = Math.Max(30, MathF.Ceiling(font * 1.85f));
-            var viewport = new Vector2(_atlasClipRight, _atlasClipBottom);
+            var viewport = new Vector2(_currentRenderDisplaySize.X, _atlasClipBottom);
             float width = Math.Min(viewport.X, MathF.Ceiling(Math.Max(430f, font * 31f)));
             float line = ImGui.GetFrameHeightWithSpacing();
             bool expanded = _sitesExpanded;
@@ -68,6 +68,7 @@ namespace AtlasBiomeHighlighter
             if (size.X < handle || size.Y < handle || viewport.X < handle || viewport.Y < handle) return;
             if (!expanded) _siteDragInset = 0;
             var pos = SitePanelPosition(viewport, size, handle, out float inset);
+            if (!FitsAtlasPanel(pos, size)) return;
             ImGui.SetNextWindowPos(pos, ImGuiCond.Always);
             ImGui.SetNextWindowSize(size, ImGuiCond.Always);
             ImGui.PushStyleVar(ImGuiStyleVar.WindowMinSize, Vector2.One);
@@ -96,7 +97,7 @@ namespace AtlasBiomeHighlighter
                 if (ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
                 {
                     _siteDragged = true;
-                    var point = Vector2.Clamp(mouse - _siteDragOffset, Vector2.Zero, viewport - size);
+                    var point = ClampAtlasPanelDrag(mouse - _siteDragOffset, size);
                     Settings.PlayerHideoutPanelMoved = true;
                     Settings.PlayerHideoutPanelX.Value = (int)MathF.Round(point.X + _siteDragInset);
                     Settings.PlayerHideoutPanelY.Value = (int)MathF.Round(point.Y);

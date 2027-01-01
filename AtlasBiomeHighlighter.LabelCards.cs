@@ -190,7 +190,7 @@ namespace AtlasBiomeHighlighter
                 important));
         }
 
-        private void RenderQueuedModernNodeLabels(ImDrawListPtr drawList)
+        private void RenderQueuedModernNodeLabels(AtlasDrawList drawList)
         {
             CompleteAtlasSignalPositionDebugFrame();
             if (_modernLabelCandidates.Count == 0)
@@ -250,7 +250,7 @@ namespace AtlasBiomeHighlighter
         }
 
         private void DrawModernNodeLabelCard(
-            ImDrawListPtr drawList,
+            AtlasDrawList drawList,
             ModernLabelCandidate candidate,
             bool compact)
         {
@@ -657,7 +657,7 @@ namespace AtlasBiomeHighlighter
         }
 
         private void DrawAtlasSignalRail(
-            ImDrawListPtr drawList,
+            AtlasDrawList drawList,
             Vector2 start,
             Vector2 end,
             bool horizontal,
@@ -686,7 +686,7 @@ namespace AtlasBiomeHighlighter
         }
 
         private void DrawAtlasSignalPlate(
-            ImDrawListPtr drawList,
+            AtlasDrawList drawList,
             Vector2 panelMin,
             Vector2 panelMax,
             Vector2 plateEdgeCenter,
@@ -755,7 +755,7 @@ namespace AtlasBiomeHighlighter
         }
 
         private void DrawAtlasSignalNodeGlyph(
-            ImDrawListPtr drawList,
+            AtlasDrawList drawList,
             Vector2 center,
             Color accent,
             Color muted,
@@ -775,7 +775,7 @@ namespace AtlasBiomeHighlighter
         }
 
         private void DrawAtlasSignalFocusMarks(
-            ImDrawListPtr drawList,
+            AtlasDrawList drawList,
             Vector2 center,
             float radius,
             Color accent,
@@ -802,7 +802,7 @@ namespace AtlasBiomeHighlighter
         }
 
         private void DrawAtlasSignalStatusGlyph(
-            ImDrawListPtr drawList,
+            AtlasDrawList drawList,
             Vector2 center,
             NodeRenderInfo info,
             Color color)
@@ -1010,13 +1010,16 @@ namespace AtlasBiomeHighlighter
                 state = new ModernLabelRevealState
                 {
                     LastSeenMs = now,
-                    Progress = 0.08f
+                    // Entering from the edge during a drag should be readable
+                    // immediately. Keep the normal fade when opening the Atlas.
+                    Progress = now < _movingUntil ? 0.55f : 0.08f
                 };
             }
             else
             {
                 long elapsedMs = Math.Max(0L, now - state.LastSeenMs);
                 state.Progress = Math.Min(1f, state.Progress + elapsedMs / ModernLabelRevealDurationMs);
+                if (now < _movingUntil) state.Progress = Math.Max(0.55f, state.Progress);
                 state.LastSeenMs = now;
             }
 
@@ -1281,7 +1284,7 @@ namespace AtlasBiomeHighlighter
         }
 
         private void DrawModernLabelConnector(
-            ImDrawListPtr drawList,
+            AtlasDrawList drawList,
             Vector2 center,
             float radius,
             Vector2 panelMin,
@@ -1405,7 +1408,7 @@ namespace AtlasBiomeHighlighter
         }
 
         private unsafe void DrawModernLabelText(
-            ImDrawListPtr drawList,
+            AtlasDrawList drawList,
             ImFontPtr font,
             float fontSize,
             Vector2 position,

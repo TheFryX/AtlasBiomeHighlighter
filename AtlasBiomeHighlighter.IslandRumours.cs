@@ -1812,7 +1812,7 @@ namespace AtlasBiomeHighlighter
         {
             bool showTables = Settings.ShowIslandRumourLabels.Value;
             var mouse = ImGui.GetMousePos();
-            bool preview = Settings.PreviewIslandMapsOnHover.Value && InAtlasView(mouse) && !ImGui.GetIO().WantCaptureMouse;
+            bool preview = Settings.PreviewIslandMapsOnHover.Value && CanHoverAtlas(mouse) && !ImGui.GetIO().WantCaptureMouse;
             if (!Settings.IslandRumoursEnabled.Value ||
                 (!showTables && !preview) ||
                 _islandRumourSnapshots.Count == 0)
@@ -1880,7 +1880,7 @@ namespace AtlasBiomeHighlighter
             if (!showTables)
                 return;
 
-            var drawList = ImGui.GetBackgroundDrawList();
+            var drawList = AtlasBackground();
             for (int i = 0; i < _islandRumourRenderCandidates.Count; i++)
             {
                 var candidate = _islandRumourRenderCandidates[i];
@@ -1939,7 +1939,7 @@ namespace AtlasBiomeHighlighter
                 !_islandRumourRegionStatsByCoordinate.TryGetValue(region, out var stats))
                 return;
 
-            var dl = ImGui.GetBackgroundDrawList();
+            var dl = AtlasBackground();
             var cyan = Color.FromArgb(255, 66, 236, 255);
             var gold = Color.FromArgb(255, 255, 196, 58);
             var pad = new Vector2(2);
@@ -2013,7 +2013,7 @@ namespace AtlasBiomeHighlighter
             return false;
         }
 
-        private void RenderIslandRumourLabelTable(ImDrawListPtr drawList, IslandRumourSnapshot snapshot, Vector2 center, int radius, int offsetY, int maxLabels)
+        private void RenderIslandRumourLabelTable(AtlasDrawList drawList, IslandRumourSnapshot snapshot, Vector2 center, int radius, int offsetY, int maxLabels)
         {
             var font = ImGui.GetFont();
             var layout = GetOrBuildIslandRumourTableLayout(snapshot, maxLabels, font);
@@ -2405,7 +2405,7 @@ namespace AtlasBiomeHighlighter
         }
 
         private unsafe void DrawIslandRumourTableText(
-            ImDrawListPtr drawList,
+            AtlasDrawList drawList,
             ImFontPtr font,
             float fontSize,
             Vector2 position,

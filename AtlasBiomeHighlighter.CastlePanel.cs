@@ -62,7 +62,6 @@ namespace AtlasBiomeHighlighter
             float font = ImGui.GetFontSize();
             bool expanded = _castleExpanded;
             bool factions = expanded && Settings.ShowFactionOverview.Value;
-            if (factions) UpdateFactionTable();
             int rows = 0, available = 0;
             foreach (var n in _story)
             {
@@ -75,19 +74,22 @@ namespace AtlasBiomeHighlighter
             int extraLines = factions ? (_totals == null ? 3 : 6) : 0;
             float height = expanded ? button + (Math.Max(1, rows) + 1 + extraLines) * line + 16 : button;
             var size = new Vector2(width, height);
-            if (width > _atlasClipRight || height > _atlasClipBottom)
+            float screenWidth = _currentRenderDisplaySize.X;
+            if (width > screenWidth || height > _atlasClipBottom)
             {
                 if (expanded) _castleExpanded = false;
                 return;
             }
             bool useDefault = !Settings.CastlePanelMoved;
-            var home = DefaultCastleHandle(_atlasClipRight, _currentRenderDisplaySize.Y, button);
-            float inset = useDefault ? _atlasClipRight - home.X - button : Settings.CastlePanelRight.Value;
-            var pos = CastleOrigin(_atlasClipRight, _atlasClipBottom, size,
+            var home = DefaultCastleHandle(screenWidth, _currentRenderDisplaySize.Y, button);
+            float inset = useDefault ? screenWidth - home.X - button : Settings.CastlePanelRight.Value;
+            var pos = CastleOrigin(screenWidth, _atlasClipBottom, size,
                 inset, useDefault ? home.Y : Settings.CastlePanelTop.Value);
-            float handleX = Math.Max(0, _atlasClipRight - inset - button);
+            float handleX = Math.Max(0, screenWidth - inset - button);
             if (!expanded || useDefault) _anchorLeft = useDefault || handleX < Math.Max(298f, font * 20.5f) - button;
-            if (expanded && _anchorLeft) pos.X = Math.Min(handleX, _atlasClipRight - width);
+            if (expanded && _anchorLeft) pos.X = Math.Min(handleX, screenWidth - width);
+            if (!FitsAtlasPanel(pos, size)) return;
+            if (factions) UpdateFactionTable();
             _castlePanelBounds = new Vector4(pos.X, pos.Y, pos.X + width, pos.Y + height);
             ImGui.SetNextWindowPos(pos, ImGuiCond.Always);
             ImGui.SetNextWindowSize(size, ImGuiCond.Always);
@@ -116,11 +118,10 @@ namespace AtlasBiomeHighlighter
                 if (ImGui.IsItemActive() && ImGui.IsMouseDragging(ImGuiMouseButton.Left))
                 {
                     _castleDragged = true;
-                    var point = mouse - _castleDragOffset;
-                    float left = Math.Clamp(point.X, 0, _atlasClipRight - width);
+                    var point = ClampAtlasPanelDrag(mouse - _castleDragOffset, size);
                     Settings.CastlePanelMoved = true;
-                    Settings.CastlePanelRight.Value = (int)(_atlasClipRight - left - (_anchorLeft ? button : width));
-                    Settings.CastlePanelTop.Value = (int)Math.Clamp(point.Y, 0, _atlasClipBottom - height);
+                    Settings.CastlePanelRight.Value = (int)(screenWidth - point.X - (_anchorLeft ? button : width));
+                    Settings.CastlePanelTop.Value = (int)point.Y;
                 }
                 if (clicked && !_castleDragged)
                 {

@@ -430,46 +430,10 @@ namespace AtlasBiomeHighlighter
             Settings.ShowUniqueNameOnLabel ??= new ToggleNode(true);
             Settings.PreferMapNameForDeadly ??= new ToggleNode(true);
 
-            if (Settings.ModernLabelSettingsVersion < 2)
-            {
-                // Apply the v2 screenshot preset once, then preserve user tuning.
-                Settings.ModernLabelCards.Value = true;
-                Settings.ModernLabelScale.Value = 1.00f;
-                Settings.ModernLabelBackgroundOpacity.Value = 0.88f;
-                Settings.ModernLabelMaxWidth.Value = 360;
-                Settings.ModernLabelPreloadViewportScale.Value = 1.5f;
-                Settings.ModernLabelReadableBiomeBadge.Value = true;
-                Settings.ModernLabelUseBiomeTitleColor.Value = true;
-                Settings.ModernLabelDeclutter.Value = true;
-                Settings.ModernLabelSpacing.Value = 0;
-                Settings.ModernLabelConnector.Value = true;
-                Settings.ModernLabelAutoCompact.Value = true;
-                Settings.ModernLabelCompactScaleThreshold.Value = 0.72f;
-                Settings.ModernLabelHideOrdinaryWhenZoomedOut.Value = true;
-                Settings.ModernLabelShowBiomeText.Value = false;
-                Settings.ModernLabelBackgroundColor.Value = System.Drawing.Color.FromArgb(15, 19, 25);
-                Settings.ModernLabelBorderColor.Value = System.Drawing.Color.FromArgb(164, 175, 194);
-
-                Settings.LabelOffset.Value = 20;
-                Settings.LabelUseBiomeColor.Value = true;
-                Settings.LabelTextColor.Value = System.Drawing.Color.White;
-                Settings.LabelOutline.Value = true;
-                Settings.LabelOutlineThickness.Value = 2;
-                Settings.LabelBold.Value = true;
-                Settings.ShowSpecialTag.Value = true;
-                Settings.ShowUniqueNameOnLabel.Value = true;
-                Settings.PreferMapNameForDeadly.Value = true;
-                Settings.ModernLabelSettingsVersion = 2;
-            }
-
+            // Field initializers supply missing values. A pre-Signal profile may already
+            // contain custom Classic settings that must survive loading the new menu.
             if (Settings.ModernLabelSettingsVersion < 3)
-            {
-                Settings.ModernLabelSmoothReveal.Value = true;
-                Settings.ModernLabelPrioritySignalColors.Value = true;
-                Settings.ModernLabelAdaptiveTextContrast.Value = true;
-                Settings.PreferredGuideTargetPulse.Value = true;
                 Settings.ModernLabelSettingsVersion = 3;
-            }
         }
 
         private void NormalizeIslandRumourSettings()
@@ -690,6 +654,11 @@ namespace AtlasBiomeHighlighter
             ResetPlayerSites();
             _lastAtlasCenters.Clear();
             _lastRawCenters.Clear();
+            _worldAnchors.Clear();
+            _projectedNodes.Clear();
+            _frameCenters.Clear();
+            _pathRefreshIndex = -1;
+            _labelData.Clear();
             _partialZoomFrames = 0;
             _correctedCenters.Clear();
             ResetAreaBonuses();
@@ -931,7 +900,7 @@ namespace AtlasBiomeHighlighter
                 _watchGrowthUntil = Math.Max(_watchGrowthUntil, now + 500);
             bool probeGrowth = now >= _nextAtlasGrowthCheck && now <= _watchGrowthUntil;
             bool graphChanged = false;
-            if (!_visibleCacheBuildInProgress && (refreshGraph || probeGrowth))
+            if (!_visibleCacheBuildInProgress && _pathRefreshIndex < 0 && (refreshGraph || probeGrowth))
             {
                 _nextAtlasGrowthCheck = now + AtlasGrowthCheckMs;
                 var descriptions = _atlasPanel.Descriptions;
@@ -956,8 +925,10 @@ namespace AtlasBiomeHighlighter
                 }
             }
 
+            bool pathReady;
+            using (ProfileScope("Path graph slice")) pathReady = UpdatePersistentPathGraphCache();
             UpdateAreaBonusProgress(graphChanged);
-            UpdateArmyNodes(graphChanged);
+            UpdateArmyNodes(pathReady);
             using (ProfileScope("Player Hideouts")) UpdatePlayerSites(graphChanged);
             HandleHotkeys();
 
@@ -988,6 +959,7 @@ namespace AtlasBiomeHighlighter
             if (viewMoving)
                 effectiveScreenRefreshMs = Math.Min(16, effectiveScreenRefreshMs);
 
+            bool visibleCachesReady = false;
             if (opening || graphChanged || _visibleCacheBuildInProgress || _screenRefreshSw.ElapsedMilliseconds >= effectiveScreenRefreshMs)
             {
                 
@@ -1000,7 +972,6 @@ namespace AtlasBiomeHighlighter
 
                 
                 
-                bool visibleCachesReady;
                 using (ProfileScope("Rebuild visible caches"))
                 {
                     visibleCachesReady = RebuildVisibleCaches();
@@ -1008,14 +979,11 @@ namespace AtlasBiomeHighlighter
 
                 if (visibleCachesReady)
                 {
-                    
-                    using (ProfileScope("Recompute shortest path"))
-                    {
-                        RecomputeShortestPathIfNeeded();
-                    }
                     _screenRefreshSw.Restart();
                 }
             }
+            if (pathReady || (_pathRefreshIndex < 0 && visibleCachesReady))
+                using (ProfileScope("Recompute shortest path")) RecomputeShortestPathIfNeeded();
         }
     }
 }

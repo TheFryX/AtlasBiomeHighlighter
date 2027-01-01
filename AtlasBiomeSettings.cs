@@ -114,6 +114,9 @@ namespace AtlasBiomeHighlighter
         public int DiagnosticsSettingsVersion { get; set; }
 
         public int ModernLabelSettingsVersion { get; set; }
+        // Only presentation preferences. An empty string is a deliberately empty pinned list.
+        public string AtlasMenuPins { get; set; } = "ShowLabels|HideLockedMaps|HighlightPlayerHideouts|ShowAreaBonuses|HighlightBurningNodes|HighlightOutposts";
+        public bool AtlasMenuPreview { get; set; } = true;
 
         
         

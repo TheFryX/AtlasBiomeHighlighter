@@ -40,9 +40,6 @@ namespace AtlasBiomeHighlighter
         private void UpdatePreferredGuideDiscovery()
         {
             
-            Settings.PreferredGuideOnlyOffscreen.Value = false;
-            Settings.PreferredGuideFromScreenCenter.Value = true;
-
             if (!Settings.HighlightPreferredMaps.Value)
                 return;
 
